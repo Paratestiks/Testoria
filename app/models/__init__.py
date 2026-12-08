@@ -1,15 +1,15 @@
-from app.models.relation import PsychologistClientLink, PsychologistClientNote, TestRecommendation
-from app.models.telemetry import AttemptAnswer, TextInputEvent
-from app.models.test import Question, Test
-from app.models.user import User
+from app.models.relation import PsychologistClientLinkBase, PsychologistClientNoteBase, TestRecommendationBase
+from app.models.telemetry import AttemptAnswerBase, TextInputEventBase
+from app.models.test import QuestionBase, TestBase
+from app.models.user import UserBase
 
 __all__ = [
-    "AttemptAnswer",
-    "PsychologistClientLink",
-    "PsychologistClientNote",
-    "Question",
-    "Test",
-    "TestRecommendation",
-    "TextInputEvent",
-    "User",
+    "AttemptAnswerBase",
+    "PsychologistClientLinkBase",
+    "PsychologistClientNoteBase",
+    "QuestionBase",
+    "TestBase",
+    "TestRecommendationBase",
+    "TextInputEventBase",
+    "UserBase",
 ]
