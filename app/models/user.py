@@ -8,9 +8,9 @@ from app.db.base import Base
 from app.core.enums import UserRole
 
 if TYPE_CHECKING:
-    from app.models.relation import PsychologistClientLink, PsychologistClientNote, TestRecommendation
-    from app.models.telemetry import AttemptAnswer, TextInputEvent
-    from app.models.test import Test
+    from app.models.relation import PsychologistClientLinkBase, PsychologistClientNoteBase, TestRecommendationBase
+    from app.models.telemetry import AttemptAnswerBase, TextInputEventBase
+    from app.models.test import TestBase
 
 
 class UserBase(Base):
@@ -35,39 +35,39 @@ class UserBase(Base):
         nullable=False,
     )
 
-    tests_authored: Mapped[list["Test"]] = relationship(
+    tests_authored: Mapped[list["TestBase"]] = relationship(
         back_populates="author",
         cascade="all, delete-orphan",
     )
-    psychologist_links: Mapped[list["PsychologistClientLink"]] = relationship(
-        foreign_keys="PsychologistClientLink.psychologist_id",
+    psychologist_links: Mapped[list["PsychologistClientLinkBase"]] = relationship(
+        foreign_keys="PsychologistClientLinkBase.psychologist_id",
         back_populates="psychologist",
     )
-    client_links: Mapped[list["PsychologistClientLink"]] = relationship(
-        foreign_keys="PsychologistClientLink.client_id",
+    client_links: Mapped[list["PsychologistClientLinkBase"]] = relationship(
+        foreign_keys="PsychologistClientLinkBase.client_id",
         back_populates="client",
     )
-    notes_written: Mapped[list["PsychologistClientNote"]] = relationship(
-        foreign_keys="PsychologistClientNote.psychologist_id",
+    notes_written: Mapped[list["PsychologistClientNoteBase"]] = relationship(
+        foreign_keys="PsychologistClientNoteBase.psychologist_id",
         back_populates="psychologist",
     )
-    notes_about_client: Mapped[list["PsychologistClientNote"]] = relationship(
-        foreign_keys="PsychologistClientNote.client_id",
+    notes_about_client: Mapped[list["PsychologistClientNoteBase"]] = relationship(
+        foreign_keys="PsychologistClientNoteBase.client_id",
         back_populates="client",
     )
-    recommendations_sent: Mapped[list["TestRecommendation"]] = relationship(
-        foreign_keys="TestRecommendation.psychologist_id",
+    recommendations_sent: Mapped[list["TestRecommendationBase"]] = relationship(
+        foreign_keys="TestRecommendationBase.psychologist_id",
         back_populates="psychologist",
     )
-    recommendations_received: Mapped[list["TestRecommendation"]] = relationship(
-        foreign_keys="TestRecommendation.client_id",
+    recommendations_received: Mapped[list["TestRecommendationBase"]] = relationship(
+        foreign_keys="TestRecommendationBase.client_id",
         back_populates="client",
     )
-    attempt_answers: Mapped[list["AttemptAnswer"]] = relationship(
+    attempt_answers: Mapped[list["AttemptAnswerBase"]] = relationship(
         back_populates="client",
         cascade="all, delete-orphan",
     )
-    text_input_events: Mapped[list["TextInputEvent"]] = relationship(
+    text_input_events: Mapped[list["TextInputEventBase"]] = relationship(
         back_populates="client",
         cascade="all, delete-orphan",
     )

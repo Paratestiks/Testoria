@@ -8,9 +8,9 @@ from app.core.enums import QuestionType
 from app.db.base import Base
 
 if TYPE_CHECKING:
-    from app.models.relation import TestRecommendation
-    from app.models.telemetry import AttemptAnswer, TextInputEvent
-    from app.models.user import User
+    from app.models.relation import TestRecommendationBase
+    from app.models.telemetry import AttemptAnswerBase, TextInputEventBase
+    from app.models.user import UserBase
 
 
 class TestBase(Base):
@@ -25,12 +25,12 @@ class TestBase(Base):
         server_default=func.now(),
     )
 
-    author: Mapped["User"] = relationship(back_populates="tests_authored")
-    questions: Mapped[list["Question"]] = relationship(
+    author: Mapped["UserBase"] = relationship(back_populates="tests_authored")
+    questions: Mapped[list["QuestionBase"]] = relationship(
         back_populates="test",
         cascade="all, delete-orphan",
     )
-    recommendations: Mapped[list["TestRecommendation"]] = relationship(
+    recommendations: Mapped[list["TestRecommendationBase"]] = relationship(
         back_populates="test",
         cascade="all, delete-orphan",
     )
@@ -55,12 +55,12 @@ class QuestionBase(Base):
     scale_min: Mapped[int | None] = mapped_column(Integer)
     scale_max: Mapped[int | None] = mapped_column(Integer)
 
-    test: Mapped["Test"] = relationship(back_populates="questions")
-    answers: Mapped[list["AttemptAnswer"]] = relationship(
+    test: Mapped["TestBase"] = relationship(back_populates="questions")
+    answers: Mapped[list["AttemptAnswerBase"]] = relationship(
         back_populates="question",
         cascade="all, delete-orphan",
     )
-    text_input_events: Mapped[list["TextInputEvent"]] = relationship(
+    text_input_events: Mapped[list["TextInputEventBase"]] = relationship(
         back_populates="question",
         cascade="all, delete-orphan",
     )

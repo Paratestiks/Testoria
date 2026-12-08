@@ -8,8 +8,8 @@ from app.core.enums import TextInputEventType
 from app.db.base import Base
 
 if TYPE_CHECKING:
-    from app.models.test import Question
-    from app.models.user import User
+    from app.models.test import QuestionBase
+    from app.models.user import UserBase
 
 
 class AttemptAnswerBase(Base):
@@ -32,8 +32,8 @@ class AttemptAnswerBase(Base):
         nullable=False,
     )
 
-    question: Mapped["Question"] = relationship(back_populates="answers")
-    client: Mapped["User"] = relationship(back_populates="attempt_answers")
+    question: Mapped["QuestionBase"] = relationship(back_populates="answers")
+    client: Mapped["UserBase"] = relationship(back_populates="attempt_answers")
 
 
 class TextInputEventBase(Base):
@@ -54,5 +54,5 @@ class TextInputEventBase(Base):
     value: Mapped[str | None] = mapped_column(String(255))
     count: Mapped[int] = mapped_column(Integer, default=0)
 
-    question: Mapped["Question"] = relationship(back_populates="text_input_events")
-    client: Mapped["User"] = relationship(back_populates="text_input_events")
+    question: Mapped["QuestionBase"] = relationship(back_populates="text_input_events")
+    client: Mapped["UserBase"] = relationship(back_populates="text_input_events")

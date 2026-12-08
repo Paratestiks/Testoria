@@ -8,8 +8,8 @@ from app.core.enums import LinkStatus, RecommendationStatus
 from app.db.base import Base
 
 if TYPE_CHECKING:
-    from app.models.test import Test
-    from app.models.user import User
+    from app.models.test import TestBase
+    from app.models.user import UserBase
 
 
 class PsychologistClientLinkBase(Base):
@@ -31,11 +31,11 @@ class PsychologistClientLinkBase(Base):
     )
     disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
 
-    psychologist: Mapped["User"] = relationship(
+    psychologist: Mapped["UserBase"] = relationship(
         foreign_keys=[psychologist_id],
         back_populates="psychologist_links"
     )
-    client: Mapped["User"] = relationship(
+    client: Mapped["UserBase"] = relationship(
         foreign_keys=[client_id],
         back_populates="client_links"
     )
@@ -54,11 +54,11 @@ class PsychologistClientNoteBase(Base):
         onupdate=func.now()
     )
 
-    psychologist: Mapped["User"] = relationship(
+    psychologist: Mapped["UserBase"] = relationship(
         foreign_keys=[psychologist_id],
         back_populates="notes_written"
     )
-    client: Mapped["User"] = relationship(
+    client: Mapped["UserBase"] = relationship(
         foreign_keys=[client_id],
         back_populates="notes_about_client"
     )
@@ -84,12 +84,12 @@ class TestRecommendationBase(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
 
-    psychologist: Mapped["User"] = relationship(
+    psychologist: Mapped["UserBase"] = relationship(
         foreign_keys=[psychologist_id],
         back_populates="recommendations_sent"
     )
-    client: Mapped["User"] = relationship(
+    client: Mapped["UserBase"] = relationship(
         foreign_keys=[client_id],
         back_populates="recommendations_received"
     )
-    test: Mapped["Test"] = relationship(back_populates="recommendations")
+    test: Mapped["TestBase"] = relationship(back_populates="recommendations")
