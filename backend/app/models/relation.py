@@ -4,12 +4,12 @@ from typing import TYPE_CHECKING
 from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.app.core.enums import LinkStatus, RecommendationStatus
-from backend.app.db.base import Base
+from app.core.enums import LinkStatus, RecommendationStatus
+from app.db.base import Base
 
 if TYPE_CHECKING:
-    from backend.app.models.test import TestBase
-    from backend.app.models.user import UserBase
+    from app.models.test import TestBase
+    from app.models.user import UserBase
 
 
 class PsychologistClientLinkBase(Base):

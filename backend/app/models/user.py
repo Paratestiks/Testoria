@@ -4,13 +4,13 @@ from typing import TYPE_CHECKING
 from sqlalchemy import DateTime, Enum, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.app.db.base import Base
-from backend.app.core.enums import UserRole
+from app.db.base import Base
+from app.core.enums import UserRole
 
 if TYPE_CHECKING:
-    from backend.app.models.relation import PsychologistClientLinkBase, PsychologistClientNoteBase, TestRecommendationBase
-    from backend.app.models.telemetry import AttemptAnswerBase, TextInputEventBase
-    from backend.app.models.test import TestBase
+    from app.models.relation import PsychologistClientLinkBase, PsychologistClientNoteBase, TestRecommendationBase
+    from app.models.telemetry import AttemptAnswerBase, TextInputEventBase
+    from app.models.test import TestBase
 
 
 class UserBase(Base):
