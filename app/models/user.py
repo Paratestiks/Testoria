@@ -9,6 +9,7 @@ from app.core.enums import UserRole
 
 if TYPE_CHECKING:
     from app.models.relation import PsychologistClientLink, PsychologistClientNote, TestRecommendation
+    from app.models.telemetry import AttemptAnswer, TextInputEvent
     from app.models.test import Test
 
 
@@ -61,4 +62,12 @@ class UserBase(Base):
     recommendations_received: Mapped[list["TestRecommendation"]] = relationship(
         foreign_keys="TestRecommendation.client_id",
         back_populates="client",
+    )
+    attempt_answers: Mapped[list["AttemptAnswer"]] = relationship(
+        back_populates="client",
+        cascade="all, delete-orphan",
+    )
+    text_input_events: Mapped[list["TextInputEvent"]] = relationship(
+        back_populates="client",
+        cascade="all, delete-orphan",
     )
