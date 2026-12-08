@@ -9,6 +9,7 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.test import Question
+    from app.models.user import User
 
 
 class AttemptAnswerBase(Base):
@@ -16,6 +17,7 @@ class AttemptAnswerBase(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"))
+    client_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     selected_option_ids_json: Mapped[str | None] = mapped_column(Text)
     scale_value: Mapped[int | None] = mapped_column(Integer)
     text_value: Mapped[str | None] = mapped_column(Text)
@@ -31,6 +33,7 @@ class AttemptAnswerBase(Base):
     )
 
     question: Mapped["Question"] = relationship(back_populates="answers")
+    client: Mapped["User"] = relationship(back_populates="attempt_answers")
 
 
 class TextInputEventBase(Base):
@@ -38,6 +41,7 @@ class TextInputEventBase(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"))
+    client_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     t_ms: Mapped[int] = mapped_column(Integer)
     event_type: Mapped[TextInputEventType] = mapped_column(
         Enum(
@@ -51,3 +55,4 @@ class TextInputEventBase(Base):
     count: Mapped[int] = mapped_column(Integer, default=0)
 
     question: Mapped["Question"] = relationship(back_populates="text_input_events")
+    client: Mapped["User"] = relationship(back_populates="text_input_events")
