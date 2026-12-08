@@ -1,3 +1,7 @@
+[project]
+name = "testoria-backend"
+version = "0.1.0"
+requires-python = ">=3.11"
 dependencies = [
     "sqlalchemy>=2.0.30",
     "psycopg[binary]>=3.1.18",
