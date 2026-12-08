@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 
-class Test(Base):
+class TestBase(Base):
     __tablename__ = "tests"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -36,7 +36,7 @@ class Test(Base):
     )
 
 
-class Question(Base):
+class QuestionBase(Base):
     __tablename__ = "questions"
 
     id: Mapped[int] = mapped_column(primary_key=True)

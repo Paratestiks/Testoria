@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from app.models.test import Question
 
 
-class AttemptAnswer(Base):
+class AttemptAnswerBase(Base):
     __tablename__ = "attempt_answers"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -33,7 +33,7 @@ class AttemptAnswer(Base):
     question: Mapped["Question"] = relationship(back_populates="answers")
 
 
-class TextInputEvent(Base):
+class TextInputEventBase(Base):
     __tablename__ = "text_input_events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
