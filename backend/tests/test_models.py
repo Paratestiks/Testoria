@@ -4,8 +4,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.db.base import Base
-from backend.app.models import (
+from app.db.base import Base
+from app.models import (
     AttemptAnswerBase,
     PsychologistClientLinkBase,
     PsychologistClientNoteBase,
@@ -15,7 +15,7 @@ from backend.app.models import (
     TextInputEventBase,
     UserBase,
 )
-from backend.app.core.enums import QuestionType, TextInputEventType, UserRole
+from app.core.enums import QuestionType, TextInputEventType, UserRole
 
 
 @pytest.fixture()
