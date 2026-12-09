@@ -1,19 +1,13 @@
-import hashlib
 import secrets
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.enums import LinkStatus, UserRole
+from app.core.security import hash_password
 from app.models import PsychologistClientLinkBase, UserBase
 from app.schemas.user import UserCreate, UserUpdate
 from app.services.exceptions import ConflictError, DomainValidationError, NotFoundError
-
-
-def hash_password(raw_password: str) -> str:
-    salt = secrets.token_hex(16)
-    digest = hashlib.scrypt(raw_password.encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1)
-    return f"{salt}${digest.hex()}"
-
 
 def _generate_referral_token(db: Session) -> str:
     for _ in range(10):
