@@ -16,3 +16,6 @@ class ForbiddenError(ServiceError):
 
 class DomainValidationError(ServiceError):
     """Нарушение бизнес-инварианта."""
+
+class AuthenticationError(ServiceError):
+    """Ошибка аутентификации (неверные учётные данные или токен)"""
