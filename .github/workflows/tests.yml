@@ -6,11 +6,6 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/tests.yml'
-  push:
-    branches-ignore: [ "main" ]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/tests.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
