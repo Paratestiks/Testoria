@@ -1,73 +1,40 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import QuestionType
-
-
-def _validate_scale_pair(scale_min: int | None, scale_max: int | None) -> None:
-    if scale_min is not None and scale_max is not None and scale_min >= scale_max:
-        raise ValueError("scale_min должен быть меньше scale_max")
+from app.core.enums import TextInputEventType
 
 
-class QuestionBaseSchema(BaseModel):
-    question_type: QuestionType
-    points: int = Field(default=0, ge=0)
-    prompt: str = Field(min_length=1)
-    image_url: str | None = Field(default=None, max_length=512)
-    position: int = Field(ge=1)
-    scale_min: int | None = None
-    scale_max: int | None = None
-
-    @model_validator(mode="after")
-    def validate_scale_bounds(self) -> "QuestionBaseSchema":
-        _validate_scale_pair(self.scale_min, self.scale_max)
-        return self
+class AttemptAnswerUpsert(BaseModel):
+    question_id: int = Field(gt=0)
+    selected_option_ids_json: str | None = None
+    scale_value: int | None = None
+    text_value: str | None = None
+    time_spent_sec: int = Field(default=0, ge=0)
+    back_returns_count: int = Field(default=0, ge=0)
+    answer_changes_count: int = Field(default=0, ge=0)
+    answer_history_json: str | None = None
 
 
-class QuestionCreate(QuestionBaseSchema):
-    test_id: int = Field(gt=0)
-
-
-class QuestionUpdate(BaseModel):
-    question_type: QuestionType | None = None
-    points: int | None = Field(default=None, ge=0)
-    prompt: str | None = Field(default=None, min_length=1)
-    image_url: str | None = Field(default=None, max_length=512)
-    position: int | None = Field(default=None, ge=1)
-    scale_min: int | None = None
-    scale_max: int | None = None
-
-    @model_validator(mode="after")
-    def validate_scale_bounds(self) -> "QuestionUpdate":
-        _validate_scale_pair(self.scale_min, self.scale_max)
-        return self
-
-
-class QuestionRead(QuestionBaseSchema):
+class AttemptAnswerRead(AttemptAnswerUpsert):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    test_id: int
+    client_id: int
+    updated_at: datetime
 
 
-class TestBaseSchema(BaseModel):
-    title: str = Field(min_length=1, max_length=255)
-    description: str | None = None
+class TextInputEventCreate(BaseModel):
+    question_id: int = Field(gt=0)
+    t_ms: int = Field(ge=0)
+    event_type: TextInputEventType
+    pos: int = Field(ge=0)
+    value: str | None = Field(default=None, max_length=255)
+    count: int = Field(default=0, ge=0)
 
 
-class TestCreate(TestBaseSchema):
-    pass
-
-
-class TestUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
-
-
-class TestRead(TestBaseSchema):
+class TextInputEventRead(TextInputEventCreate):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    author_id: int
-    created_at: datetime
+    client_id: int
