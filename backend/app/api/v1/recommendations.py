@@ -7,17 +7,8 @@ from app.api.v1.deps import get_current_user
 from app.core.enums import RecommendationStatus
 from app.db.session import get_db
 from app.models import TestRecommendationBase, UserBase
-from app.schemas.relation import (
-    TestRecommendationCreate,
-    TestRecommendationRead,
-    TestRecommendationUpdate,
-)
-from app.services.relation import (
-    complete_recommendation_after_test,
-    create_recommendation,
-    list_recommendations,
-    update_recommendation_status,
-)
+from app.schemas.relation import TestRecommendationCreate, TestRecommendationRead
+from app.services.relation import create_recommendation, list_recommendations
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
@@ -52,40 +43,4 @@ def get_my_recommendations(
         actor=current_user,
         client_id=client_id,
         status_filter=recommendation_status,
-    )
-
-
-@router.post(
-    "/{recommendation_id}/complete",
-    response_model=TestRecommendationRead,
-    summary="Отметить рекомендацию выполненной после прохождения теста клиентом",
-)
-def mark_recommendation_completed(
-    recommendation_id: int,
-    current_user: Annotated[UserBase, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-) -> TestRecommendationBase:
-    return complete_recommendation_after_test(
-        db=db,
-        recommendation_id=recommendation_id,
-        actor=current_user,
-    )
-
-
-@router.patch(
-    "/{recommendation_id}",
-    response_model=TestRecommendationRead,
-    summary="Обновить статус рекомендации",
-)
-def patch_recommendation_status(
-    recommendation_id: int,
-    payload: TestRecommendationUpdate,
-    current_user: Annotated[UserBase, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-) -> TestRecommendationBase:
-    return update_recommendation_status(
-        db=db,
-        recommendation_id=recommendation_id,
-        actor=current_user,
-        payload=payload,
     )
