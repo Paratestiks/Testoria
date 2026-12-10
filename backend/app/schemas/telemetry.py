@@ -33,8 +33,18 @@ class TextInputEventCreate(BaseModel):
     count: int = Field(default=0, ge=0)
 
 
+class TextInputEventBatchCreate(BaseModel):
+    events: list[TextInputEventCreate] = Field(min_length=1, max_length=500)
+
+
 class TextInputEventRead(TextInputEventCreate):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     client_id: int
+
+
+class ClientTestTelemetryRead(BaseModel):
+    test_id: int
+    client_id: int
+    answers: list[AttemptAnswerRead]
