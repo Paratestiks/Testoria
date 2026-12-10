@@ -80,3 +80,24 @@ class TestRead(TestBaseSchema):
 
 class TestDetailRead(TestRead):
     questions: list[QuestionRead] = []
+
+
+class QuestionAnswerSubmitItem(BaseModel):
+    question_id: int = Field(gt=0)
+    selected_option_ids_json: str | None = None
+    scale_value: int | None = None
+    text_value: str | None = None
+    time_spent_sec: int = Field(default=0, ge=0)
+    back_returns_count: int = Field(default=0, ge=0)
+    answer_changes_count: int = Field(default=0, ge=0)
+    answer_history_json: str | None = None
+
+
+class TestSubmitRequest(BaseModel):
+    answers: list[QuestionAnswerSubmitItem] = []
+
+
+class TestSubmitResponse(BaseModel):
+    test_id: int
+    completed_recommendations_count: int
+    completed_at: datetime
