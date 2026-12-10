@@ -55,7 +55,6 @@ class PsychologistClientNoteRead(BaseModel):
 class TestRecommendationCreate(BaseModel):
     client_id: int = Field(gt=0)
     test_id: int = Field(gt=0)
-    status: RecommendationStatus = RecommendationStatus.PENDING
 
 
 class TestRecommendationUpdate(BaseModel):
