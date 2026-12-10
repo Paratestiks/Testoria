@@ -5,9 +5,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.enums import LinkStatus, RecommendationStatus
 
 
+class ReferralLinkResponse(BaseModel):
+    referral_token: str
+    psychologist_id: int
+
+
+class LinkByTokenRequest(BaseModel):
+    referral_token: str = Field(min_length=1, max_length=255)
+
+
 class PsychologistClientLinkCreate(BaseModel):
     client_id: int = Field(gt=0)
-    status: LinkStatus = LinkStatus.ACTIVE
 
 
 class PsychologistClientLinkUpdate(BaseModel):
