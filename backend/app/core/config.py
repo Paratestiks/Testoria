@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import Field, PostgresDsn, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,6 +18,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+
+    media_root: Path = Field(default=Path("storage/question_images"))
+    media_url_prefix: str = "/api/v1/tests/media"
+    max_image_size_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
 
     @field_validator("jwt_secret_key")
     @classmethod
