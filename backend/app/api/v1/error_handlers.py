@@ -6,6 +6,7 @@ from app.services.exceptions import (
     ConflictError,
     DomainValidationError,
     ForbiddenError,
+    IncompleteTestSubmissionError,
     NotFoundError,
     ServiceError,
 )
@@ -39,3 +40,17 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ServiceError)
     async def handle_service_error(_: Request, exc: ServiceError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(IncompleteTestSubmissionError)
+    async def handle_incomplete_test(
+        _: Request,
+        exc: IncompleteTestSubmissionError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": str(exc),
+                "missing_question_positions": exc.missing_positions,
+                "missing_question_ids": exc.missing_question_ids,
+            },
+        )
