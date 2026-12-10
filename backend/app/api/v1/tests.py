@@ -16,6 +16,8 @@ from app.schemas.test import (
     TestCreate,
     TestDetailRead,
     TestRead,
+    TestSubmitRequest,
+    TestSubmitResponse,
     TestUpdate,
 )
 from app.services.media_storage import question_image_storage
@@ -27,6 +29,7 @@ from app.services.test import (
     delete_test,
     get_test_detail,
     list_tests,
+    submit_test_answers,
     update_question,
     update_test,
     upload_question_image,
@@ -196,3 +199,27 @@ def remove_image_from_question(
     db: Annotated[Session, Depends(get_db)],
 ) -> QuestionBase:
     return delete_question_image(db=db, question_id=question_id, actor_id=current_user.id)
+
+@router.post(
+    "/{test_id}/submit",
+    response_model=TestSubmitResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Отправить ответы по всему тесту и автоматически завершить рекомендацию",
+)
+def submit_test(
+    test_id: int,
+    payload: TestSubmitRequest,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TestSubmitResponse:
+    completed_count, completed_at = submit_test_answers(
+        db=db,
+        test_id=test_id,
+        actor=current_user,
+        payload=payload,
+    )
+    return TestSubmitResponse(
+        test_id=test_id,
+        completed_recommendations_count=completed_count,
+        completed_at=completed_at,
+    )
