@@ -51,6 +51,11 @@ class QuestionRead(QuestionBaseSchema):
     test_id: int
 
 
+class QuestionImageUploadResponse(BaseModel):
+    question_id: int
+    image_url: str
+
+
 class TestBaseSchema(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     description: str | None = None
@@ -71,3 +76,7 @@ class TestRead(TestBaseSchema):
     id: int
     author_id: int
     created_at: datetime
+
+
+class TestDetailRead(TestRead):
+    questions: list[QuestionRead] = []
