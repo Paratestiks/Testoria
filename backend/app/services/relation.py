@@ -6,8 +6,10 @@ from sqlalchemy.orm import Session
 from app.core.enums import LinkStatus, RecommendationStatus, UserRole
 from app.core.utils import utc_now_naive
 from app.models import (
+    AttemptAnswerBase,
     PsychologistClientLinkBase,
     PsychologistClientNoteBase,
+    QuestionBase,
     TestBase,
     TestRecommendationBase,
     UserBase,
@@ -51,6 +53,33 @@ def _ensure_active_link(db: Session, psychologist_id: int, client_id: int) -> No
         raise ForbiddenError("Нет активной связи между психологом и клиентом")
 
 
+def _get_note_or_raise(db: Session, note_id: int) -> PsychologistClientNoteBase:
+    note = db.get(PsychologistClientNoteBase, note_id)
+    if note is None:
+        raise NotFoundError(f"Заметка с id={note_id} не найдена")
+    return note
+
+
+def _get_recommendation_or_raise(db: Session, recommendation_id: int) -> TestRecommendationBase:
+    recommendation = db.get(TestRecommendationBase, recommendation_id)
+    if recommendation is None:
+        raise NotFoundError(f"Рекомендация с id={recommendation_id} не найдена")
+    return recommendation
+
+
+def _has_completed_test_answers(db: Session, client_id: int, test_id: int) -> bool:
+    answered_question_id = db.scalar(
+        select(AttemptAnswerBase.id)
+        .join(QuestionBase, AttemptAnswerBase.question_id == QuestionBase.id)
+        .where(
+            AttemptAnswerBase.client_id == client_id,
+            QuestionBase.test_id == test_id,
+        )
+        .limit(1)
+    )
+    return answered_question_id is not None
+
+
 def _generate_unique_referral_token(db: Session) -> str:
     for _ in range(10):
         token = secrets.token_urlsafe(16)
@@ -85,7 +114,7 @@ def _create_active_link_between(
     _ensure_psychologist(psychologist)
     if client.role != UserRole.CLIENT:
         raise DomainValidationError(
-            "Связь возможна только между психологом и клиентом"
+            "Связь возможна только между психологом и клиентом (связь психолог-психолог запрещена)"
         )
     if psychologist.id == client.id:
         raise DomainValidationError("Нельзя создать связь с самим собой")
@@ -216,7 +245,6 @@ def disconnect_client_link(
     link_id: int,
     actor_id: int,
 ) -> PsychologistClientLinkBase:
-    """Отвязка клиента от психолога"""
     return update_client_link_status(
         db=db,
         link_id=link_id,
@@ -227,17 +255,16 @@ def disconnect_client_link(
 
 def create_note(
     db: Session,
-    psychologist_id: int,
+    actor: UserBase,
     payload: PsychologistClientNoteCreate,
 ) -> PsychologistClientNoteBase:
-    psychologist = get_user_by_id(db, psychologist_id)
-    _ensure_psychologist(psychologist)
-    get_user_by_id(db, payload.client_id)
-    _ensure_active_link(db, psychologist.id, payload.client_id)
+    _ensure_psychologist(actor)
+    client = get_user_by_id(db, payload.client_id)
+    _ensure_active_link(db, actor.id, client.id)
 
     note = PsychologistClientNoteBase(
-        psychologist_id=psychologist.id,
-        client_id=payload.client_id,
+        psychologist_id=actor.id,
+        client_id=client.id,
         note_text=payload.note_text.strip(),
     )
     db.add(note)
@@ -246,16 +273,42 @@ def create_note(
     return note
 
 
+def list_notes(
+    db: Session,
+    actor: UserBase,
+    client_id: int | None = None,
+) -> list[PsychologistClientNoteBase]:
+    _ensure_psychologist(actor)
+    stmt = select(PsychologistClientNoteBase).where(
+        PsychologistClientNoteBase.psychologist_id == actor.id
+    )
+    if client_id is not None:
+        stmt = stmt.where(PsychologistClientNoteBase.client_id == client_id)
+    stmt = stmt.order_by(PsychologistClientNoteBase.id.desc())
+    return list(db.scalars(stmt).all())
+
+
+def get_note_for_psychologist(
+    db: Session,
+    note_id: int,
+    actor: UserBase,
+) -> PsychologistClientNoteBase:
+    _ensure_psychologist(actor)
+    note = _get_note_or_raise(db, note_id)
+    if note.psychologist_id != actor.id:
+        raise ForbiddenError("Просматривать заметку может только создавший её психолог")
+    return note
+
+
 def update_note(
     db: Session,
     note_id: int,
-    psychologist_id: int,
+    actor: UserBase,
     payload: PsychologistClientNoteUpdate,
 ) -> PsychologistClientNoteBase:
-    note = db.get(PsychologistClientNoteBase, note_id)
-    if note is None:
-        raise NotFoundError(f"Заметка с id={note_id} не найдена")
-    if note.psychologist_id != psychologist_id:
+    _ensure_psychologist(actor)
+    note = _get_note_or_raise(db, note_id)
+    if note.psychologist_id != actor.id:
         raise ForbiddenError("Редактировать заметку может только создавший её психолог")
 
     note.note_text = payload.note_text.strip()
@@ -266,25 +319,23 @@ def update_note(
 
 def create_recommendation(
     db: Session,
-    psychologist_id: int,
+    actor: UserBase,
     payload: TestRecommendationCreate,
 ) -> TestRecommendationBase:
-    psychologist = get_user_by_id(db, psychologist_id)
-    _ensure_psychologist(psychologist)
-    get_user_by_id(db, payload.client_id)
-    _ensure_active_link(db, psychologist.id, payload.client_id)
+    _ensure_psychologist(actor)
+    client = get_user_by_id(db, payload.client_id)
+    _ensure_active_link(db, actor.id, client.id)
 
     test = db.get(TestBase, payload.test_id)
     if test is None:
         raise NotFoundError(f"Тест с id={payload.test_id} не найден")
 
-    completed_at = utc_now_naive() if payload.status == RecommendationStatus.COMPLETED else None
     recommendation = TestRecommendationBase(
-        psychologist_id=psychologist.id,
-        client_id=payload.client_id,
+        psychologist_id=actor.id,
+        client_id=client.id,
         test_id=test.id,
-        status=payload.status,
-        completed_at=completed_at,
+        status=RecommendationStatus.PENDING,
+        completed_at=None,
     )
     db.add(recommendation)
     db.commit()
@@ -292,30 +343,73 @@ def create_recommendation(
     return recommendation
 
 
+def list_recommendations(
+    db: Session,
+    actor: UserBase,
+    client_id: int | None = None,
+    status_filter: RecommendationStatus | None = None,
+) -> list[TestRecommendationBase]:
+    if actor.role == UserRole.PSYCHOLOGIST:
+        stmt = select(TestRecommendationBase).where(
+            TestRecommendationBase.psychologist_id == actor.id
+        )
+        if client_id is not None:
+            stmt = stmt.where(TestRecommendationBase.client_id == client_id)
+    elif actor.role == UserRole.CLIENT:
+        if client_id is not None and client_id != actor.id:
+            raise ForbiddenError("Клиент может просматривать только свои рекомендации")
+        stmt = select(TestRecommendationBase).where(
+            TestRecommendationBase.client_id == actor.id
+        )
+    else:
+        raise ForbiddenError("Недопустимая роль пользователя")
+
+    if status_filter is not None:
+        stmt = stmt.where(TestRecommendationBase.status == status_filter)
+
+    stmt = stmt.order_by(TestRecommendationBase.id.desc())
+    return list(db.scalars(stmt).all())
+
+
 def update_recommendation_status(
     db: Session,
     recommendation_id: int,
-    actor_id: int,
+    actor: UserBase,
     payload: TestRecommendationUpdate,
 ) -> TestRecommendationBase:
-    recommendation = db.get(TestRecommendationBase, recommendation_id)
-    if recommendation is None:
-        raise NotFoundError(f"Рекомендация с id={recommendation_id} не найдена")
+    recommendation = _get_recommendation_or_raise(db, recommendation_id)
 
-    if payload.status == RecommendationStatus.COMPLETED and actor_id != recommendation.client_id:
-        raise ForbiddenError("Отметить рекомендацию выполненной может только назначенный клиент")
-    if payload.status == RecommendationStatus.PENDING and actor_id not in (
-        recommendation.psychologist_id,
-        recommendation.client_id,
-    ):
-        raise ForbiddenError("Нет прав на изменение статуса рекомендации")
-
-    recommendation.status = payload.status
     if payload.status == RecommendationStatus.COMPLETED:
-        recommendation.completed_at = utc_now_naive()
+        if actor.id != recommendation.client_id:
+            raise ForbiddenError("Отметить рекомендацию выполненной может только назначенный клиент")
+        if not _has_completed_test_answers(
+            db, client_id=recommendation.client_id, test_id=recommendation.test_id
+        ):
+            raise DomainValidationError(
+                "Нельзя завершить рекомендацию, пока клиент не отправил ответы по тесту"
+            )
+        recommendation.status = RecommendationStatus.COMPLETED
+        if recommendation.completed_at is None:
+            recommendation.completed_at = utc_now_naive()
     elif payload.status == RecommendationStatus.PENDING:
+        if actor.id not in (recommendation.psychologist_id, recommendation.client_id):
+            raise ForbiddenError("Нет прав на изменение статуса рекомендации")
+        recommendation.status = RecommendationStatus.PENDING
         recommendation.completed_at = None
 
     db.commit()
     db.refresh(recommendation)
     return recommendation
+
+
+def complete_recommendation_after_test(
+    db: Session,
+    recommendation_id: int,
+    actor: UserBase,
+) -> TestRecommendationBase:
+    return update_recommendation_status(
+        db=db,
+        recommendation_id=recommendation_id,
+        actor=actor,
+        payload=TestRecommendationUpdate(status=RecommendationStatus.COMPLETED),
+    )
