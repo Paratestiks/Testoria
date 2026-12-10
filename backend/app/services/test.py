@@ -1,10 +1,32 @@
-from sqlalchemy import select
+from datetime import datetime
+import json
+
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import UserRole
-from app.models import QuestionBase, TestBase, UserBase
-from app.schemas.test import QuestionCreate, QuestionUpdate, TestCreate, TestUpdate
-from app.services.exceptions import DomainValidationError, ForbiddenError, NotFoundError
+from app.core.enums import QuestionType, RecommendationStatus, UserRole
+from app.core.utils import utc_now_naive
+from app.models import (
+    AttemptAnswerBase,
+    QuestionBase,
+    TestBase,
+    TestRecommendationBase,
+    UserBase,
+)
+from app.schemas.test import (
+    QuestionAnswerSubmitItem,
+    QuestionCreate,
+    QuestionUpdate,
+    TestCreate,
+    TestSubmitRequest,
+    TestUpdate,
+)
+from app.services.exceptions import (
+    DomainValidationError,
+    ForbiddenError,
+    IncompleteTestSubmissionError,
+    NotFoundError,
+)
 from app.services.media_storage import question_image_storage
 
 
@@ -215,3 +237,128 @@ def delete_question_image(
         question_image_storage.delete_by_url(old_image_url)
 
     return question
+
+def _has_valid_option_selection(raw_json: str | None) -> bool:
+    if not raw_json or not raw_json.strip():
+        return False
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(parsed, list) and len(parsed) > 0
+
+
+def _is_question_answered(question: QuestionBase, answer: QuestionAnswerSubmitItem | AttemptAnswerBase | None) -> bool:
+    if answer is None:
+        return False
+
+    if question.question_type == QuestionType.SCALE:
+        if answer.scale_value is None:
+            return False
+        if question.scale_min is not None and answer.scale_value < question.scale_min:
+            return False
+        if question.scale_max is not None and answer.scale_value > question.scale_max:
+            return False
+        return True
+
+    if question.question_type == QuestionType.FREE_TEXT:
+        return bool(answer.text_value and answer.text_value.strip())
+
+    return _has_valid_option_selection(answer.selected_option_ids_json)
+
+
+def submit_test_answers(
+    db: Session,
+    test_id: int,
+    actor: UserBase,
+    payload: TestSubmitRequest,
+) -> tuple[int, datetime]:
+    if actor.role != UserRole.CLIENT:
+        raise ForbiddenError("Проходить и отправлять тест может только клиент")
+
+    test = get_test_detail(db, test_id)
+    if not test.questions:
+        raise DomainValidationError("В тесте отсутствуют вопросы")
+
+    questions_by_id = {q.id: q for q in test.questions}
+    submitted_by_qid: dict[int, QuestionAnswerSubmitItem] = {}
+    for item in payload.answers:
+        if item.question_id not in questions_by_id:
+            raise DomainValidationError(
+                f"Вопрос id={item.question_id} не принадлежит тесту id={test_id}"
+            )
+        if item.question_id in submitted_by_qid:
+            raise DomainValidationError(
+                f"Передано несколько ответов для вопроса id={item.question_id}"
+            )
+        submitted_by_qid[item.question_id] = item
+
+    existing_answers_list = list(
+        db.scalars(
+            select(AttemptAnswerBase).where(
+                and_(
+                    AttemptAnswerBase.client_id == actor.id,
+                    AttemptAnswerBase.question_id.in_(questions_by_id.keys()),
+                )
+            )
+        ).all()
+    )
+    existing_by_qid = {ans.question_id: ans for ans in existing_answers_list}
+
+    missing_positions: list[int] = []
+    missing_question_ids: list[int] = []
+    for question in test.questions:
+        candidate = submitted_by_qid.get(question.id) or existing_by_qid.get(question.id)
+        if not _is_question_answered(question, candidate):
+            missing_positions.append(question.position)
+            missing_question_ids.append(question.id)
+
+    if missing_positions:
+        raise IncompleteTestSubmissionError(
+            missing_positions=missing_positions,
+            missing_question_ids=missing_question_ids,
+        )
+
+    for question_id, item in submitted_by_qid.items():
+        existing = existing_by_qid.get(question_id)
+        if existing is None:
+            db.add(
+                AttemptAnswerBase(
+                    question_id=question_id,
+                    client_id=actor.id,
+                    selected_option_ids_json=item.selected_option_ids_json,
+                    scale_value=item.scale_value,
+                    text_value=item.text_value,
+                    time_spent_sec=item.time_spent_sec,
+                    back_returns_count=item.back_returns_count,
+                    answer_changes_count=item.answer_changes_count,
+                    answer_history_json=item.answer_history_json,
+                )
+            )
+        else:
+            existing.selected_option_ids_json = item.selected_option_ids_json
+            existing.scale_value = item.scale_value
+            existing.text_value = item.text_value
+            existing.time_spent_sec = item.time_spent_sec
+            existing.back_returns_count = item.back_returns_count
+            existing.answer_changes_count = item.answer_changes_count
+            existing.answer_history_json = item.answer_history_json
+
+    completed_at = utc_now_naive()
+    pending_recommendations = list(
+        db.scalars(
+            select(TestRecommendationBase).where(
+                and_(
+                    TestRecommendationBase.client_id == actor.id,
+                    TestRecommendationBase.test_id == test.id,
+                    TestRecommendationBase.status == RecommendationStatus.PENDING,
+                )
+            )
+        ).all()
+    )
+    for rec in pending_recommendations:
+        rec.status = RecommendationStatus.COMPLETED
+        rec.completed_at = completed_at
+
+    db.commit()
+    return len(pending_recommendations), completed_at
