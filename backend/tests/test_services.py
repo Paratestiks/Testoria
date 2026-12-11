@@ -446,7 +446,7 @@ def test_disconnect_link_and_batch_telemetry_events(db_session: Session) -> None
             db_session,
             actor=client,
             test_id=test_obj.id,
-            client_id=psy.id,
+            client_id=client.id,
         )
 
     link = db_session.scalar(select(PsychologistClientLinkBase))
