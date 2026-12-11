@@ -10,9 +10,54 @@ def _validate_scale_pair(scale_min: int | None, scale_max: int | None) -> None:
         raise ValueError("scale_min должен быть меньше scale_max")
 
 
+class QuestionOptionCreate(BaseModel):
+    text: str = Field(min_length=1)
+    points: int = Field(default=0)
+    position: int = Field(ge=1)
+
+
+class QuestionOptionUpdate(BaseModel):
+    text: str | None = Field(default=None, min_length=1)
+    points: int | None = None
+    position: int | None = Field(default=None, ge=1)
+
+
+class QuestionOptionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    question_id: int
+    text: str
+    points: int
+    position: int
+
+
+class TestInterpretationCreate(BaseModel):
+    min_score: int
+    max_score: int
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_score_bounds(self) -> "TestInterpretationCreate":
+        if self.min_score > self.max_score:
+            raise ValueError("min_score не может быть больше max_score")
+        return self
+
+
+class TestInterpretationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    test_id: int
+    min_score: int
+    max_score: int
+    title: str
+    description: str
+
+
 class QuestionBaseSchema(BaseModel):
     question_type: QuestionType
-    points: int = Field(default=0, ge=0)
     prompt: str = Field(min_length=1)
     image_url: str | None = Field(default=None, max_length=512)
     position: int = Field(ge=1)
@@ -27,11 +72,11 @@ class QuestionBaseSchema(BaseModel):
 
 class QuestionCreate(QuestionBaseSchema):
     test_id: int = Field(gt=0)
+    options: list[QuestionOptionCreate] = []
 
 
 class QuestionUpdate(BaseModel):
     question_type: QuestionType | None = None
-    points: int | None = Field(default=None, ge=0)
     prompt: str | None = Field(default=None, min_length=1)
     image_url: str | None = Field(default=None, max_length=512)
     position: int | None = Field(default=None, ge=1)
@@ -49,6 +94,7 @@ class QuestionRead(QuestionBaseSchema):
 
     id: int
     test_id: int
+    options: list[QuestionOptionRead] = []
 
 
 class QuestionImageUploadResponse(BaseModel):
@@ -80,6 +126,7 @@ class TestRead(TestBaseSchema):
 
 class TestDetailRead(TestRead):
     questions: list[QuestionRead] = []
+    interpretations: list[TestInterpretationRead] = []
 
 
 class QuestionAnswerSubmitItem(BaseModel):

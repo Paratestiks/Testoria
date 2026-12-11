@@ -9,13 +9,17 @@ from app.models import AttemptAnswerBase, TextInputEventBase, UserBase
 from app.schemas.telemetry import (
     AttemptAnswerRead,
     AttemptAnswerUpsert,
+    ClientTestReportRead,
     ClientTestTelemetryRead,
+    MyTestAnswersRead,
     TextInputEventBatchCreate,
     TextInputEventCreate,
     TextInputEventRead,
 )
 from app.services.telemetry import (
+    build_client_test_report,
     get_client_test_answers_for_psychologist,
+    get_my_test_answers,
     get_question_text_events_for_psychologist,
     record_text_input_event,
     record_text_input_events_batch,
@@ -105,5 +109,40 @@ def read_question_text_events(
         db=db,
         actor=current_user,
         question_id=question_id,
+        client_id=client_id,
+    )
+
+@router.get(
+    "/tests/{test_id}/my-answers",
+    response_model=MyTestAnswersRead,
+    summary="Получить свои отправленные ответы по тесту",
+)
+def read_my_test_answers(
+    test_id: int,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MyTestAnswersRead:
+    return get_my_test_answers(
+        db=db,
+        actor=current_user,
+        test_id=test_id,
+    )
+
+
+@router.get(
+    "/tests/{test_id}/clients/{client_id}/report",
+    response_model=ClientTestReportRead,
+    summary="Получить детализированный отчёт по клиенту",
+)
+def read_client_test_report(
+    test_id: int,
+    client_id: int,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ClientTestReportRead:
+    return build_client_test_report(
+        db=db,
+        actor=current_user,
+        test_id=test_id,
         client_id=client_id,
     )
