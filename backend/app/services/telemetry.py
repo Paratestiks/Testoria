@@ -259,14 +259,9 @@ def build_client_test_report(
     test_id: int,
     client_id: int,
 ) -> ClientTestReportRead:
-    if actor.role == UserRole.CLIENT:
-        if actor.id != client_id:
-            raise ForbiddenError("Клиент может просматривать только свой отчёт")
-    elif actor.role == UserRole.PSYCHOLOGIST:
-        get_user_by_id(db, client_id)
-        _ensure_active_link(db, psychologist_id=actor.id, client_id=client_id)
-    else:
-        raise ForbiddenError("Недопустимая роль пользователя")
+    _ensure_psychologist(actor)
+    get_user_by_id(db, client_id)
+    _ensure_active_link(db, psychologist_id=actor.id, client_id=client_id)
 
     test = get_test_detail(db, test_id)
     answers = list(
