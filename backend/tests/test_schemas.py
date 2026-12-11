@@ -4,7 +4,14 @@ from pydantic import ValidationError
 import pytest
 
 from app.core.enums import QuestionType, TextInputEventType, UserRole
-from app.models import AttemptAnswerBase, QuestionBase, TextInputEventBase, UserBase
+from app.models import (
+    AttemptAnswerBase,
+    QuestionBase,
+    QuestionOptionBase,
+    TestInterpretationBase,
+    TextInputEventBase,
+    UserBase,
+)
 from app.schemas import (
     AttemptAnswerRead,
     AttemptAnswerUpsert,
@@ -15,6 +22,21 @@ from app.schemas import (
     TextInputEventRead,
     UserCreate,
     UserRead,
+)
+from app.schemas.relation import TestRecommendationCreate
+from app.schemas.telemetry import (
+    ClientTestReportRead,
+    MyQuestionAnswerItem,
+    MyTestAnswersRead,
+    QuestionReportItem,
+    TextInputEventBatchCreate,
+)
+from app.schemas.test import (
+    QuestionOptionCreate,
+    TestInterpretationCreate,
+    TestInterpretationRead,
+    TestSubmitRequest,
+    TestSubmitResponse,
 )
 
 
@@ -47,24 +69,40 @@ def test_user_create_and_read_from_orm() -> None:
     assert not hasattr(read_schema, "password_hash")
 
 
-def test_question_scale_validation_on_create_and_update() -> None:
-    valid_question = QuestionCreate(
+def test_question_schemas_without_points_and_with_options() -> None:
+    assert "points" not in QuestionCreate.model_fields
+    assert "points" not in QuestionUpdate.model_fields
+    assert "points" not in QuestionRead.model_fields
+
+    choice_question = QuestionCreate(
+        test_id=1,
+        question_type=QuestionType.SINGLE_CHOICE,
+        prompt="Выберите вариант",
+        position=1,
+        options=[
+            QuestionOptionCreate(text="Вариант 1", points=0, position=1),
+            QuestionOptionCreate(text="Вариант 2", points=3, position=2),
+        ],
+    )
+    assert len(choice_question.options) == 2
+
+    valid_scale = QuestionCreate(
         test_id=1,
         question_type=QuestionType.SCALE,
         prompt="Оцените уровень стресса",
-        position=1,
+        position=2,
         scale_min=1,
         scale_max=10,
     )
-    assert valid_question.scale_min == 1
-    assert valid_question.scale_max == 10
+    assert valid_scale.scale_min == 1
+    assert valid_scale.scale_max == 10
 
     with pytest.raises(ValidationError):
         QuestionCreate(
             test_id=1,
             question_type=QuestionType.SCALE,
             prompt="Некорректная шкала",
-            position=1,
+            position=2,
             scale_min=10,
             scale_max=5,
         )
@@ -77,25 +115,107 @@ def test_question_scale_validation_on_create_and_update() -> None:
         QuestionUpdate(scale_min=10, scale_max=5)
 
 
+def test_interpretation_recommendation_submit_and_telemetry_schemas() -> None:
+    rec_create = TestRecommendationCreate(client_id=2, test_id=5)
+    assert not hasattr(rec_create, "status")
+
+    with pytest.raises(ValidationError):
+        TestInterpretationCreate(
+            min_score=10,
+            max_score=5,
+            title="Некорректный диапазон",
+            description="min > max",
+        )
+
+    interp_orm = TestInterpretationBase(
+        id=7,
+        test_id=5,
+        min_score=0,
+        max_score=10,
+        title="Низкий уровень",
+        description="В пределах нормы",
+    )
+    interp_read = TestInterpretationRead.model_validate(interp_orm)
+    assert interp_read.title == "Низкий уровень"
+
+    submit_req = TestSubmitRequest(answers=[])
+    assert submit_req.answers == []
+
+    submit_resp = TestSubmitResponse(
+        test_id=5,
+        completed_recommendations_count=1,
+        completed_at=datetime(2026, 12, 11, 12, 0, 0),
+    )
+    assert not hasattr(submit_resp, "total_score")
+    assert not hasattr(submit_resp, "interpretation")
+
+    my_answers = MyTestAnswersRead(
+        test_id=5,
+        test_title="Тест",
+        answers=[
+            MyQuestionAnswerItem(
+                question_id=10,
+                position=1,
+                question_type=QuestionType.FREE_TEXT,
+                prompt="Вопрос",
+                text_value="Мой ответ",
+            )
+        ],
+    )
+    assert my_answers.answers[0].text_value == "Мой ответ"
+    assert not hasattr(my_answers.answers[0], "score_earned")
+
+    report = ClientTestReportRead(
+        test_id=5,
+        test_title="Тест",
+        client_id=2,
+        total_score=6,
+        interpretation=interp_read,
+        questions=[
+            QuestionReportItem(
+                question_id=10,
+                position=1,
+                question_type=QuestionType.SCALE,
+                prompt="Шкала",
+                score_earned=6,
+                scale_value=6,
+                time_spent_sec=14,
+                back_returns_count=0,
+                answer_changes_count=1,
+            )
+        ],
+    )
+    assert report.total_score == 6
+
+
 def test_question_and_telemetry_read_from_orm() -> None:
+    orm_option = QuestionOptionBase(
+        id=3,
+        question_id=10,
+        text="Ответ A",
+        points=2,
+        position=1,
+    )
     orm_question = QuestionBase(
         id=10,
         test_id=2,
-        question_type=QuestionType.FREE_TEXT,
-        points=5,
-        prompt="Опишите ситуацию",
+        question_type=QuestionType.SINGLE_CHOICE,
+        prompt="Выберите вариант",
         image_url=None,
         position=2,
         scale_min=None,
         scale_max=None,
     )
+    orm_question.options = [orm_option]
+
     question_read = QuestionRead.model_validate(orm_question)
     assert question_read.id == 10
-    assert question_read.question_type == QuestionType.FREE_TEXT
+    assert len(question_read.options) == 1
+    assert question_read.options[0].points == 2
 
     answer_payload = AttemptAnswerUpsert(
         question_id=10,
-        text_value="Мой ответ",
+        selected_option_ids_json="[3]",
         time_spent_sec=12,
         back_returns_count=1,
         answer_changes_count=2,
@@ -104,9 +224,9 @@ def test_question_and_telemetry_read_from_orm() -> None:
         id=50,
         question_id=answer_payload.question_id,
         client_id=3,
-        selected_option_ids_json=None,
+        selected_option_ids_json=answer_payload.selected_option_ids_json,
         scale_value=None,
-        text_value=answer_payload.text_value,
+        text_value=None,
         time_spent_sec=answer_payload.time_spent_sec,
         back_returns_count=answer_payload.back_returns_count,
         answer_changes_count=answer_payload.answer_changes_count,
@@ -125,6 +245,9 @@ def test_question_and_telemetry_read_from_orm() -> None:
         value="а",
         count=0,
     )
+    batch_payload = TextInputEventBatchCreate(events=[event_payload])
+    assert len(batch_payload.events) == 1
+
     orm_event = TextInputEventBase(
         id=100,
         question_id=event_payload.question_id,

@@ -30,6 +30,10 @@ class TestBase(Base):
         back_populates="test",
         cascade="all, delete-orphan",
     )
+    interpretations: Mapped[list["TestInterpretationBase"]] = relationship(
+        back_populates="test",
+        cascade="all, delete-orphan",
+    )
     recommendations: Mapped[list["TestRecommendationBase"]] = relationship(
         back_populates="test",
         cascade="all, delete-orphan",
@@ -45,10 +49,9 @@ class QuestionBase(Base):
         Enum(
             QuestionType,
             name="question_type",
-            values_callable=lambda enum_cls: [item.value for item in enum_cls]
+            values_callable=lambda enum_cls: [item.value for item in enum_cls],
         )
     )
-    points: Mapped[int] = mapped_column(Integer, default=0)
     prompt: Mapped[str] = mapped_column(Text)
     image_url: Mapped[str | None] = mapped_column(String(512))
     position: Mapped[int] = mapped_column(Integer)
@@ -56,6 +59,10 @@ class QuestionBase(Base):
     scale_max: Mapped[int | None] = mapped_column(Integer)
 
     test: Mapped["TestBase"] = relationship(back_populates="questions")
+    options: Mapped[list["QuestionOptionBase"]] = relationship(
+        back_populates="question",
+        cascade="all, delete-orphan",
+    )
     answers: Mapped[list["AttemptAnswerBase"]] = relationship(
         back_populates="question",
         cascade="all, delete-orphan",
@@ -64,3 +71,28 @@ class QuestionBase(Base):
         back_populates="question",
         cascade="all, delete-orphan",
     )
+
+
+class QuestionOptionBase(Base):
+    __tablename__ = "question_options"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"))
+    text: Mapped[str] = mapped_column(Text)
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int] = mapped_column(Integer)
+
+    question: Mapped["QuestionBase"] = relationship(back_populates="options")
+
+
+class TestInterpretationBase(Base):
+    __tablename__ = "test_interpretations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    test_id: Mapped[int] = mapped_column(ForeignKey("tests.id"))
+    min_score: Mapped[int] = mapped_column(Integer)
+    max_score: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text)
+
+    test: Mapped["TestBase"] = relationship(back_populates="interpretations")
