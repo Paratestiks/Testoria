@@ -15,7 +15,7 @@ from app.core.enums import QuestionType, RecommendationStatus, TextInputEventTyp
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
-import app.models
+import app.models  # noqa: F401
 from app.services.media_storage import question_image_storage
 
 PNG_BYTES = (
@@ -218,7 +218,9 @@ def test_links_rules_and_many_to_many(api_client: TestClient) -> None:
     assert active_after.json()[0]["client_id"] == client1["id"]
 
 
-def test_test_builder_and_question_image_storage(api_client: TestClient) -> None:
+def test_test_builder_options_interpretations_and_question_image_storage(
+    api_client: TestClient,
+) -> None:
     _, psy_headers = _register_and_login(
         api_client,
         email="builder.psy@example.com",
@@ -249,13 +251,27 @@ def test_test_builder_and_question_image_storage(api_client: TestClient) -> None
     assert test_resp.status_code == 201
     test_id = test_resp.json()["id"]
 
+    # Вопрос с выбором варианта без options отклоняется -> 400
+    empty_options_resp = api_client.post(
+        f"/api/v1/tests/{test_id}/questions",
+        headers=psy_headers,
+        json={
+            "test_id": test_id,
+            "question_type": QuestionType.SINGLE_CHOICE.value,
+            "prompt": "Некорректный вопрос без опций",
+            "position": 1,
+            "options": [],
+        },
+    )
+    assert empty_options_resp.status_code == 400
+
+    # Создаём вопрос со шкалой (без поля points)
     q_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
         json={
             "test_id": test_id,
             "question_type": QuestionType.SCALE.value,
-            "points": 1,
             "prompt": "Уровень напряжения",
             "position": 1,
             "scale_min": 1,
@@ -263,8 +279,81 @@ def test_test_builder_and_question_image_storage(api_client: TestClient) -> None
         },
     )
     assert q_resp.status_code == 201
+    assert "points" not in q_resp.json()
     question_id = q_resp.json()["id"]
 
+    # Добавляем вопрос с вариантами и проверяем CRUD опций
+    choice_q_resp = api_client.post(
+        f"/api/v1/tests/{test_id}/questions",
+        headers=psy_headers,
+        json={
+            "test_id": test_id,
+            "question_type": QuestionType.MULTIPLE_CHOICE.value,
+            "prompt": "Отметьте симптомы",
+            "position": 2,
+            "options": [
+                {"text": "Усталость", "points": 2, "position": 1},
+            ],
+        },
+    )
+    assert choice_q_resp.status_code == 201
+    choice_q_id = choice_q_resp.json()["id"]
+
+    add_opt_resp = api_client.post(
+        f"/api/v1/tests/questions/{choice_q_id}/options",
+        headers=psy_headers,
+        json={"text": "Раздражительность", "points": 3, "position": 2},
+    )
+    assert add_opt_resp.status_code == 201
+    added_opt_id = add_opt_resp.json()["id"]
+
+    patch_opt_resp = api_client.patch(
+        f"/api/v1/tests/options/{added_opt_id}",
+        headers=psy_headers,
+        json={"points": 4},
+    )
+    assert patch_opt_resp.status_code == 200
+    assert patch_opt_resp.json()["points"] == 4
+
+    # Добавляем интерпретацию и проверяем защиту от пересекающихся диапазонов
+    interp1_resp = api_client.post(
+        f"/api/v1/tests/{test_id}/interpretations",
+        headers=psy_headers,
+        json={
+            "min_score": 1,
+            "max_score": 8,
+            "title": "Норма",
+            "description": "Показатели в пределах нормы",
+        },
+    )
+    assert interp1_resp.status_code == 201
+    interp1_id = interp1_resp.json()["id"]
+
+    overlap_interp_resp = api_client.post(
+        f"/api/v1/tests/{test_id}/interpretations",
+        headers=psy_headers,
+        json={
+            "min_score": 8,
+            "max_score": 16,
+            "title": "Конфликтный диапазон",
+            "description": "Пересекается по границе 8",
+        },
+    )
+    assert overlap_interp_resp.status_code == 400
+
+    del_interp_resp = api_client.delete(
+        f"/api/v1/tests/interpretations/{interp1_id}",
+        headers=psy_headers,
+    )
+    assert del_interp_resp.status_code == 204
+
+    del_opt_resp = api_client.delete(
+        f"/api/v1/tests/options/{added_opt_id}",
+        headers=psy_headers,
+    )
+    assert del_opt_resp.status_code == 204
+
+    # Проверяем валидацию сигнатур и загрузку/удаление изображений
     bad_upload = api_client.post(
         f"/api/v1/tests/questions/{question_id}/image",
         headers=psy_headers,
@@ -293,7 +382,9 @@ def test_test_builder_and_question_image_storage(api_client: TestClient) -> None
     assert del_img_resp.json()["image_url"] is None
 
 
-def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestClient) -> None:
+def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
+    api_client: TestClient,
+) -> None:
     psy, psy_headers = _register_and_login(
         api_client,
         email="e2e.psy@example.com",
@@ -332,39 +423,83 @@ def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestCli
     test_resp = api_client.post(
         "/api/v1/tests",
         headers=psy_headers,
-        json={"title": "Когнитивный опросник", "description": "Проверка внимания"},
+        json={"title": "Когнитивный опросник", "description": "Проверка внимания и состояния"},
     )
     assert test_resp.status_code == 201
     test_id = test_resp.json()["id"]
 
+    # Вопрос 1: одиночный выбор с баллами на вариантах
     q1_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
         json={
             "test_id": test_id,
-            "question_type": QuestionType.SCALE.value,
-            "points": 1,
-            "prompt": "Первый вопрос (шкала)",
+            "question_type": QuestionType.SINGLE_CHOICE.value,
+            "prompt": "Как вы оцениваете концентрацию?",
             "position": 1,
-            "scale_min": 1,
-            "scale_max": 5,
+            "options": [
+                {"text": "Сложно сосредоточиться", "points": 6, "position": 1},
+                {"text": "Концентрация стабильная", "points": 1, "position": 2},
+            ],
         },
     )
+    # Вопрос 2: шкала 1..5
     q2_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
         json={
             "test_id": test_id,
-            "question_type": QuestionType.FREE_TEXT.value,
-            "points": 2,
-            "prompt": "Второй вопрос (текст)",
+            "question_type": QuestionType.SCALE.value,
+            "prompt": "Уровень эмоционального напряжения",
             "position": 2,
+            "scale_min": 1,
+            "scale_max": 5,
+        },
+    )
+    # Вопрос 3: свободный текст
+    q3_resp = api_client.post(
+        f"/api/v1/tests/{test_id}/questions",
+        headers=psy_headers,
+        json={
+            "test_id": test_id,
+            "question_type": QuestionType.FREE_TEXT.value,
+            "prompt": "Опишите самочувствие",
+            "position": 3,
         },
     )
     assert q1_resp.status_code == 201
     assert q2_resp.status_code == 201
-    q1_id = q1_resp.json()["id"]
+    assert q3_resp.status_code == 201
+
+    q1_data = q1_resp.json()
+    q1_id = q1_data["id"]
+    high_stress_opt_id = q1_data["options"][0]["id"]
     q2_id = q2_resp.json()["id"]
+    q3_id = q3_resp.json()["id"]
+
+    # Настраиваем диапазоны интерпретации: 2..5 (низкий) и 6..11 (повышенный)
+    interp_low = api_client.post(
+        f"/api/v1/tests/{test_id}/interpretations",
+        headers=psy_headers,
+        json={
+            "min_score": 2,
+            "max_score": 5,
+            "title": "Низкий уровень нагрузки",
+            "description": "Признаков переутомления не выявлено",
+        },
+    )
+    interp_high = api_client.post(
+        f"/api/v1/tests/{test_id}/interpretations",
+        headers=psy_headers,
+        json={
+            "min_score": 6,
+            "max_score": 11,
+            "title": "Повышенный уровень нагрузки",
+            "description": "Рекомендуется разбор факторов стресса на сессии",
+        },
+    )
+    assert interp_low.status_code == 201
+    assert interp_high.status_code == 201
 
     rec_resp = api_client.post(
         "/api/v1/recommendations",
@@ -379,7 +514,7 @@ def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestCli
         "/api/v1/telemetry/answers",
         headers=client_headers,
         json={
-            "question_id": q1_id,
+            "question_id": q2_id,
             "scale_value": 4,
             "time_spent_sec": 8,
             "answer_changes_count": 1,
@@ -393,7 +528,7 @@ def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestCli
         json={
             "events": [
                 {
-                    "question_id": q2_id,
+                    "question_id": q3_id,
                     "t_ms": 100,
                     "event_type": TextInputEventType.INSERT.value,
                     "pos": 0,
@@ -401,7 +536,7 @@ def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestCli
                     "count": 0,
                 },
                 {
-                    "question_id": q2_id,
+                    "question_id": q3_id,
                     "t_ms": 250,
                     "event_type": TextInputEventType.INSERT.value,
                     "pos": 1,
@@ -414,33 +549,45 @@ def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestCli
     assert batch_events_resp.status_code == 201
     assert len(batch_events_resp.json()) == 2
 
+    # "Защита от дураков": не отвечен 3-й вопрос -> получаем missing_question_positions=[3]
     incomplete_submit = api_client.post(
         f"/api/v1/tests/{test_id}/submit",
         headers=client_headers,
         json={
             "answers": [
-                {"question_id": q1_id, "scale_value": 4, "time_spent_sec": 8},
-                {"question_id": q2_id, "text_value": "   ", "time_spent_sec": 3},
+                {
+                    "question_id": q1_id,
+                    "selected_option_ids_json": f"[{high_stress_opt_id}]",
+                    "time_spent_sec": 5,
+                },
+                {"question_id": q2_id, "scale_value": 4, "time_spent_sec": 8},
+                {"question_id": q3_id, "text_value": "   ", "time_spent_sec": 3},
             ]
         },
     )
     assert incomplete_submit.status_code == 422
     err_body = incomplete_submit.json()
-    assert err_body["missing_question_positions"] == [2]
-    assert err_body["missing_question_ids"] == [q2_id]
+    assert err_body["missing_question_positions"] == [3]
+    assert err_body["missing_question_ids"] == [q3_id]
 
     recs_before = api_client.get("/api/v1/recommendations", headers=client_headers).json()
     target_rec_before = next(item for item in recs_before if item["id"] == rec_id)
     assert target_rec_before["status"] == RecommendationStatus.PENDING.value
 
+    # Полная отправка: 6 (вариант в q1) + 4 (шкала в q2) + 0 (текст в q3) = 10 баллов
     complete_submit = api_client.post(
         f"/api/v1/tests/{test_id}/submit",
         headers=client_headers,
         json={
             "answers": [
-                {"question_id": q1_id, "scale_value": 4, "time_spent_sec": 10},
                 {
-                    "question_id": q2_id,
+                    "question_id": q1_id,
+                    "selected_option_ids_json": f"[{high_stress_opt_id}]",
+                    "time_spent_sec": 7,
+                },
+                {"question_id": q2_id, "scale_value": 4, "time_spent_sec": 10},
+                {
+                    "question_id": q3_id,
                     "text_value": "Спокойный сон и ровное настроение",
                     "time_spent_sec": 25,
                     "answer_changes_count": 2,
@@ -449,36 +596,76 @@ def test_end_to_end_journey_notes_submit_guard_and_telemetry(api_client: TestCli
         },
     )
     assert complete_submit.status_code == 200
-    assert complete_submit.json()["completed_recommendations_count"] == 1
-    assert complete_submit.json()["completed_at"] is not None
+    submit_body = complete_submit.json()
+    assert submit_body["completed_recommendations_count"] == 1
+    assert submit_body["completed_at"] is not None
+    assert "total_score" not in submit_body
+    assert "interpretation" not in submit_body
 
     recs_after = api_client.get("/api/v1/recommendations", headers=client_headers).json()
     target_rec_after = next(item for item in recs_after if item["id"] == rec_id)
     assert target_rec_after["status"] == RecommendationStatus.COMPLETED.value
 
+    # Клиент видит только свои ответы без баллов и интерпретации
+    my_answers_resp = api_client.get(
+        f"/api/v1/telemetry/tests/{test_id}/my-answers",
+        headers=client_headers,
+    )
+    assert my_answers_resp.status_code == 200
+    my_answers_body = my_answers_resp.json()
+    assert "total_score" not in my_answers_body
+    assert "interpretation" not in my_answers_body
+    assert len(my_answers_body["answers"]) == 3
+    assert my_answers_body["answers"][0]["selected_option_texts"] == ["Сложно сосредоточиться"]
+    assert "score_earned" not in my_answers_body["answers"][0]
+
+    # Клиенту запрещён доступ к психолог-отчёту с баллами и интерпретацией
+    client_report_forbidden = api_client.get(
+        f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/report",
+        headers=client_headers,
+    )
+    assert client_report_forbidden.status_code == 403
+
+    # После завершения теста изменить ответ нельзя
     locked_draft = api_client.put(
         "/api/v1/telemetry/answers",
         headers=client_headers,
-        json={"question_id": q1_id, "scale_value": 1, "time_spent_sec": 11},
+        json={"question_id": q2_id, "scale_value": 1, "time_spent_sec": 11},
     )
     assert locked_draft.status_code == 400
+
+    # Привязанный психолог получает полный отчёт с баллами (10) и интерпретацией
+    psy_report_resp = api_client.get(
+        f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/report",
+        headers=psy_headers,
+    )
+    assert psy_report_resp.status_code == 200
+    report_body = psy_report_resp.json()
+    assert report_body["total_score"] == 10
+    assert report_body["interpretation"]["title"] == "Повышенный уровень нагрузки"
+    assert len(report_body["questions"]) == 3
+    assert report_body["questions"][0]["score_earned"] == 6
+    assert report_body["questions"][1]["score_earned"] == 4
+    assert report_body["questions"][2]["score_earned"] == 0
 
     psy_answers = api_client.get(
         f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/answers",
         headers=psy_headers,
     )
     assert psy_answers.status_code == 200
-    assert len(psy_answers.json()["answers"]) == 2
+    assert len(psy_answers.json()["answers"]) == 3
 
     psy_events = api_client.get(
-        f"/api/v1/telemetry/questions/{q2_id}/clients/{client_user['id']}/events",
+        f"/api/v1/telemetry/questions/{q3_id}/clients/{client_user['id']}/events",
         headers=psy_headers,
     )
     assert psy_events.status_code == 200
     assert len(psy_events.json()) == 2
 
-    other_psy_answers = api_client.get(
-        f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/answers",
+    other_psy_report = api_client.get(
+        f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/report",
         headers=other_psy_headers,
     )
-    assert other_psy_answers.status_code == 403
+    assert other_psy_report.status_code == 403
+
+    

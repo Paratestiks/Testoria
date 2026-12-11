@@ -9,15 +9,20 @@ from app.core.utils import utc_now_naive
 from app.models import (
     AttemptAnswerBase,
     QuestionBase,
+    QuestionOptionBase,
     TestBase,
+    TestInterpretationBase,
     TestRecommendationBase,
     UserBase,
 )
 from app.schemas.test import (
     QuestionAnswerSubmitItem,
     QuestionCreate,
+    QuestionOptionCreate,
+    QuestionOptionUpdate,
     QuestionUpdate,
     TestCreate,
+    TestInterpretationCreate,
     TestSubmitRequest,
     TestUpdate,
 )
@@ -63,13 +68,20 @@ def list_tests(db: Session, author_id: int | None = None) -> list[TestBase]:
 def get_test_detail(db: Session, test_id: int) -> TestBase:
     stmt = (
         select(TestBase)
-        .options(selectinload(TestBase.questions))
+        .options(
+            selectinload(TestBase.questions).selectinload(QuestionBase.options),
+            selectinload(TestBase.interpretations),
+        )
         .where(TestBase.id == test_id)
     )
     test = db.scalar(stmt)
     if test is None:
         raise NotFoundError(f"Тест с id={test_id} не найден")
+
     test.questions.sort(key=lambda item: (item.position, item.id))
+    for question in test.questions:
+        question.options.sort(key=lambda opt: (opt.position, opt.id))
+    test.interpretations.sort(key=lambda interp: (interp.min_score, interp.id))
     return test
 
 
@@ -124,10 +136,22 @@ def create_question(db: Session, actor_id: int, payload: QuestionCreate) -> Ques
     _ensure_test_author(test, actor_id)
     _validate_effective_scale_bounds(payload.scale_min, payload.scale_max)
 
+    is_choice_question = payload.question_type in (
+        QuestionType.SINGLE_CHOICE,
+        QuestionType.MULTIPLE_CHOICE,
+    )
+    if payload.options and not is_choice_question:
+        raise DomainValidationError(
+            "Варианты ответа можно добавлять только для вопросов с выбором варианта"
+        )
+    if is_choice_question and not payload.options:
+        raise DomainValidationError(
+            "Для вопросов с выбором варианта необходимо указать хотя бы один вариант ответа"
+        )
+
     question = QuestionBase(
         test_id=test.id,
         question_type=payload.question_type,
-        points=payload.points,
         prompt=payload.prompt.strip(),
         image_url=payload.image_url,
         position=payload.position,
@@ -135,9 +159,147 @@ def create_question(db: Session, actor_id: int, payload: QuestionCreate) -> Ques
         scale_max=payload.scale_max,
     )
     db.add(question)
+    db.flush()
+
+    for opt in payload.options:
+        db.add(
+            QuestionOptionBase(
+                question_id=question.id,
+                text=opt.text.strip(),
+                points=opt.points,
+                position=opt.position,
+            )
+        )
+
     db.commit()
     db.refresh(question)
+    question.options.sort(key=lambda item: (item.position, item.id))
     return question
+
+
+def add_question_option(
+    db: Session,
+    question_id: int,
+    actor_id: int,
+    payload: QuestionOptionCreate,
+) -> QuestionOptionBase:
+    question = db.get(QuestionBase, question_id)
+    if question is None:
+        raise NotFoundError(f"Вопрос с id={question_id} не найден")
+
+    test = _get_test_or_raise(db, question.test_id)
+    _ensure_test_author(test, actor_id)
+
+    if question.question_type not in (QuestionType.SINGLE_CHOICE, QuestionType.MULTIPLE_CHOICE):
+        raise DomainValidationError(
+            "Варианты ответа можно добавлять только для вопросов с выбором варианта"
+        )
+
+    option = QuestionOptionBase(
+        question_id=question.id,
+        text=payload.text.strip(),
+        points=payload.points,
+        position=payload.position,
+    )
+    db.add(option)
+    db.commit()
+    db.refresh(option)
+    return option
+
+
+def update_question_option(
+    db: Session,
+    option_id: int,
+    actor_id: int,
+    payload: QuestionOptionUpdate,
+) -> QuestionOptionBase:
+    option = db.get(QuestionOptionBase, option_id)
+    if option is None:
+        raise NotFoundError(f"Вариант ответа с id={option_id} не найден")
+
+    question = db.get(QuestionBase, option.question_id)
+    if question is None:
+        raise NotFoundError(f"Вопрос с id={option.question_id} не найден")
+
+    test = _get_test_or_raise(db, question.test_id)
+    _ensure_test_author(test, actor_id)
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "text" in updates and updates["text"] is not None:
+        option.text = updates["text"].strip()
+    if "points" in updates and updates["points"] is not None:
+        option.points = updates["points"]
+    if "position" in updates and updates["position"] is not None:
+        option.position = updates["position"]
+
+    db.commit()
+    db.refresh(option)
+    return option
+
+
+def delete_question_option(db: Session, option_id: int, actor_id: int) -> None:
+    option = db.get(QuestionOptionBase, option_id)
+    if option is None:
+        raise NotFoundError(f"Вариант ответа с id={option_id} не найден")
+
+    question = db.get(QuestionBase, option.question_id)
+    if question is None:
+        raise NotFoundError(f"Вопрос с id={option.question_id} не найден")
+
+    test = _get_test_or_raise(db, question.test_id)
+    _ensure_test_author(test, actor_id)
+
+    db.delete(option)
+    db.commit()
+
+
+def create_test_interpretation(
+    db: Session,
+    test_id: int,
+    actor_id: int,
+    payload: TestInterpretationCreate,
+) -> TestInterpretationBase:
+    test = _get_test_or_raise(db, test_id)
+    _ensure_test_author(test, actor_id)
+
+    existing_ranges = list(
+        db.scalars(
+            select(TestInterpretationBase).where(TestInterpretationBase.test_id == test.id)
+        ).all()
+    )
+    for item in existing_ranges:
+        if payload.min_score <= item.max_score and payload.max_score >= item.min_score:
+            raise DomainValidationError(
+                f"Диапазон баллов [{payload.min_score}, {payload.max_score}] пересекается с существующим [{item.min_score}, {item.max_score}]"
+            )
+
+    interpretation = TestInterpretationBase(
+        test_id=test.id,
+        min_score=payload.min_score,
+        max_score=payload.max_score,
+        title=payload.title.strip(),
+        description=payload.description.strip(),
+    )
+    db.add(interpretation)
+    db.commit()
+    db.refresh(interpretation)
+    return interpretation
+
+
+def delete_test_interpretation(
+    db: Session,
+    interpretation_id: int,
+    actor_id: int,
+) -> None:
+    interpretation = db.get(TestInterpretationBase, interpretation_id)
+    if interpretation is None:
+        raise NotFoundError(f"Интерпретация с id={interpretation_id} не найдена")
+
+    test = _get_test_or_raise(db, interpretation.test_id)
+    _ensure_test_author(test, actor_id)
+
+    db.delete(interpretation)
+    db.commit()
 
 
 def update_question(
@@ -238,17 +400,29 @@ def delete_question_image(
 
     return question
 
-def _has_valid_option_selection(raw_json: str | None) -> bool:
+
+def parse_selected_option_ids(raw_json: str | None) -> list[int]:
     if not raw_json or not raw_json.strip():
-        return False
+        return []
     try:
         parsed = json.loads(raw_json)
     except json.JSONDecodeError:
-        return False
-    return isinstance(parsed, list) and len(parsed) > 0
+        return []
+    if not isinstance(parsed, list):
+        return []
+    result: list[int] = []
+    for item in parsed:
+        if isinstance(item, int) and not isinstance(item, bool):
+            result.append(item)
+        else:
+            return []
+    return result
 
 
-def _is_question_answered(question: QuestionBase, answer: QuestionAnswerSubmitItem | AttemptAnswerBase | None) -> bool:
+def _is_question_answered(
+    question: QuestionBase,
+    answer: QuestionAnswerSubmitItem | AttemptAnswerBase | None,
+) -> bool:
     if answer is None:
         return False
 
@@ -264,7 +438,46 @@ def _is_question_answered(question: QuestionBase, answer: QuestionAnswerSubmitIt
     if question.question_type == QuestionType.FREE_TEXT:
         return bool(answer.text_value and answer.text_value.strip())
 
-    return _has_valid_option_selection(answer.selected_option_ids_json)
+    selected_ids = parse_selected_option_ids(answer.selected_option_ids_json)
+    if not selected_ids:
+        return False
+    if question.question_type == QuestionType.SINGLE_CHOICE and len(selected_ids) != 1:
+        return False
+    if len(set(selected_ids)) != len(selected_ids):
+        return False
+
+    valid_option_ids = {opt.id for opt in question.options}
+    if valid_option_ids and not set(selected_ids).issubset(valid_option_ids):
+        return False
+    return True
+
+
+def calculate_question_score(
+    question: QuestionBase,
+    answer: QuestionAnswerSubmitItem | AttemptAnswerBase | None,
+) -> int:
+    if answer is None:
+        return 0
+
+    if question.question_type == QuestionType.SCALE:
+        return answer.scale_value if answer.scale_value is not None else 0
+
+    if question.question_type in (QuestionType.SINGLE_CHOICE, QuestionType.MULTIPLE_CHOICE):
+        selected_ids = set(parse_selected_option_ids(answer.selected_option_ids_json))
+        options_by_id = {opt.id: opt for opt in question.options}
+        return sum(options_by_id[opt_id].points for opt_id in selected_ids if opt_id in options_by_id)
+
+    return 0
+
+
+def resolve_test_interpretation(
+    test: TestBase,
+    total_score: int,
+) -> TestInterpretationBase | None:
+    for item in test.interpretations:
+        if item.min_score <= total_score <= item.max_score:
+            return item
+    return None
 
 
 def submit_test_answers(
@@ -272,7 +485,7 @@ def submit_test_answers(
     test_id: int,
     actor: UserBase,
     payload: TestSubmitRequest,
-) -> tuple[int, datetime]:
+) -> tuple[int, TestInterpretationBase | None, int, datetime]:
     if actor.role != UserRole.CLIENT:
         raise ForbiddenError("Проходить и отправлять тест может только клиент")
 
@@ -307,17 +520,27 @@ def submit_test_answers(
 
     missing_positions: list[int] = []
     missing_question_ids: list[int] = []
+    effective_answers: dict[int, QuestionAnswerSubmitItem | AttemptAnswerBase] = {}
+
     for question in test.questions:
         candidate = submitted_by_qid.get(question.id) or existing_by_qid.get(question.id)
         if not _is_question_answered(question, candidate):
             missing_positions.append(question.position)
             missing_question_ids.append(question.id)
+        elif candidate is not None:
+            effective_answers[question.id] = candidate
 
     if missing_positions:
         raise IncompleteTestSubmissionError(
             missing_positions=missing_positions,
             missing_question_ids=missing_question_ids,
         )
+
+    total_score = sum(
+        calculate_question_score(question, effective_answers.get(question.id))
+        for question in test.questions
+    )
+    interpretation = resolve_test_interpretation(test, total_score)
 
     for question_id, item in submitted_by_qid.items():
         existing = existing_by_qid.get(question_id)
@@ -361,4 +584,4 @@ def submit_test_answers(
         rec.completed_at = completed_at
 
     db.commit()
-    return len(pending_recommendations), completed_at
+    return total_score, interpretation, len(pending_recommendations), completed_at

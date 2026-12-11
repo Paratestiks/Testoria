@@ -11,10 +11,15 @@ from app.models import QuestionBase, TestBase, UserBase
 from app.schemas.test import (
     QuestionCreate,
     QuestionImageUploadResponse,
+    QuestionOptionCreate,
+    QuestionOptionRead,
+    QuestionOptionUpdate,
     QuestionRead,
     QuestionUpdate,
     TestCreate,
     TestDetailRead,
+    TestInterpretationCreate,
+    TestInterpretationRead,
     TestRead,
     TestSubmitRequest,
     TestSubmitResponse,
@@ -22,18 +27,24 @@ from app.schemas.test import (
 )
 from app.services.media_storage import question_image_storage
 from app.services.test import (
+    add_question_option,
     create_question,
     create_test,
+    create_test_interpretation,
     delete_question,
     delete_question_image,
+    delete_question_option,
     delete_test,
+    delete_test_interpretation,
     get_test_detail,
     list_tests,
     submit_test_answers,
     update_question,
+    update_question_option,
     update_test,
     upload_question_image,
 )
+from app.models.test import QuestionOptionBase, TestInterpretationBase
 
 router = APIRouter(prefix="/tests", tags=["tests"])
 
@@ -201,6 +212,95 @@ def remove_image_from_question(
     return delete_question_image(db=db, question_id=question_id, actor_id=current_user.id)
 
 @router.post(
+    "/questions/{question_id}/options",
+    response_model=QuestionOptionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Добавить вариант ответа с баллами к вопросу",
+)
+def post_question_option(
+    question_id: int,
+    payload: QuestionOptionCreate,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> QuestionOptionBase:
+    return add_question_option(
+        db=db,
+        question_id=question_id,
+        actor_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.patch(
+    "/options/{option_id}",
+    response_model=QuestionOptionRead,
+    summary="Обновить вариант ответа",
+)
+def patch_question_option(
+    option_id: int,
+    payload: QuestionOptionUpdate,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> QuestionOptionBase:
+    return update_question_option(
+        db=db,
+        option_id=option_id,
+        actor_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.delete(
+    "/options/{option_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Удалить вариант ответа",
+)
+def remove_question_option(
+    option_id: int,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    delete_question_option(db=db, option_id=option_id, actor_id=current_user.id)
+
+
+@router.post(
+    "/{test_id}/interpretations",
+    response_model=TestInterpretationRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Добавить диапазон интерпретации баллов к тесту",
+)
+def post_test_interpretation(
+    test_id: int,
+    payload: TestInterpretationCreate,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TestInterpretationBase:
+    return create_test_interpretation(
+        db=db,
+        test_id=test_id,
+        actor_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.delete(
+    "/interpretations/{interpretation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Удалить диапазон интерпретации баллов",
+)
+def remove_test_interpretation(
+    interpretation_id: int,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    delete_test_interpretation(
+        db=db,
+        interpretation_id=interpretation_id,
+        actor_id=current_user.id,
+    )
+
+
+@router.post(
     "/{test_id}/submit",
     response_model=TestSubmitResponse,
     status_code=status.HTTP_200_OK,
@@ -212,7 +312,7 @@ def submit_test(
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> TestSubmitResponse:
-    completed_count, completed_at = submit_test_answers(
+    _, _, completed_count, completed_at = submit_test_answers(
         db=db,
         test_id=test_id,
         actor=current_user,

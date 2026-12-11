@@ -13,8 +13,19 @@ from app.models import (
 )
 from app.schemas.telemetry import (
     AttemptAnswerUpsert,
+    ClientTestReportRead,
+    MyQuestionAnswerItem,
+    MyTestAnswersRead,
+    QuestionReportItem,
     TextInputEventBatchCreate,
     TextInputEventCreate,
+)
+from app.schemas.test import TestInterpretationRead
+from app.services.test import (
+    calculate_question_score,
+    get_test_detail,
+    parse_selected_option_ids,
+    resolve_test_interpretation,
 )
 from app.services.exceptions import DomainValidationError, ForbiddenError, NotFoundError
 from app.services.user import get_user_by_id
@@ -241,3 +252,131 @@ def get_question_text_events_for_psychologist(
         .order_by(TextInputEventBase.t_ms.asc(), TextInputEventBase.id.asc())
     )
     return list(db.scalars(stmt).all())
+
+def build_client_test_report(
+    db: Session,
+    actor: UserBase,
+    test_id: int,
+    client_id: int,
+) -> ClientTestReportRead:
+    _ensure_psychologist(actor)
+    get_user_by_id(db, client_id)
+    _ensure_active_link(db, psychologist_id=actor.id, client_id=client_id)
+
+    test = get_test_detail(db, test_id)
+    answers = list(
+        db.scalars(
+            select(AttemptAnswerBase)
+            .join(QuestionBase, AttemptAnswerBase.question_id == QuestionBase.id)
+            .where(
+                and_(
+                    AttemptAnswerBase.client_id == client_id,
+                    QuestionBase.test_id == test_id,
+                )
+            )
+        ).all()
+    )
+    if not answers:
+        raise NotFoundError("Результаты прохождения данного теста не найдены")
+
+    answers_by_qid = {ans.question_id: ans for ans in answers}
+    report_items: list[QuestionReportItem] = []
+    total_score = 0
+
+    for question in test.questions:
+        ans = answers_by_qid.get(question.id)
+        score_earned = calculate_question_score(question, ans)
+        total_score += score_earned
+
+        selected_ids = parse_selected_option_ids(ans.selected_option_ids_json) if ans else []
+        options_by_id = {opt.id: opt for opt in question.options}
+        selected_texts = [
+            options_by_id[opt_id].text for opt_id in selected_ids if opt_id in options_by_id
+        ]
+
+        report_items.append(
+            QuestionReportItem(
+                question_id=question.id,
+                position=question.position,
+                question_type=question.question_type,
+                prompt=question.prompt,
+                score_earned=score_earned,
+                selected_option_ids=selected_ids,
+                selected_option_texts=selected_texts,
+                scale_value=ans.scale_value if ans else None,
+                text_value=ans.text_value if ans else None,
+                time_spent_sec=ans.time_spent_sec if ans else 0,
+                back_returns_count=ans.back_returns_count if ans else 0,
+                answer_changes_count=ans.answer_changes_count if ans else 0,
+                answer_history_json=ans.answer_history_json if ans else None,
+            )
+        )
+
+    interpretation_obj = resolve_test_interpretation(test, total_score)
+    interpretation_read = (
+        TestInterpretationRead.model_validate(interpretation_obj)
+        if interpretation_obj is not None
+        else None
+    )
+
+    return ClientTestReportRead(
+        test_id=test.id,
+        test_title=test.title,
+        client_id=client_id,
+        total_score=total_score,
+        interpretation=interpretation_read,
+        questions=report_items,
+    )
+
+def get_my_test_answers(
+    db: Session,
+    actor: UserBase,
+    test_id: int,
+) -> MyTestAnswersRead:
+    _ensure_client(actor)
+    test = get_test_detail(db, test_id)
+
+    answers = list(
+        db.scalars(
+            select(AttemptAnswerBase)
+            .join(QuestionBase, AttemptAnswerBase.question_id == QuestionBase.id)
+            .where(
+                and_(
+                    AttemptAnswerBase.client_id == actor.id,
+                    QuestionBase.test_id == test_id,
+                )
+            )
+        ).all()
+    )
+    if not answers:
+        raise NotFoundError("Ответы по данному тесту не найдены")
+
+    answers_by_qid = {ans.question_id: ans for ans in answers}
+    items: list[MyQuestionAnswerItem] = []
+
+    for question in test.questions:
+        ans = answers_by_qid.get(question.id)
+        selected_ids = parse_selected_option_ids(ans.selected_option_ids_json) if ans else []
+        options_by_id = {opt.id: opt for opt in question.options}
+        selected_texts = [
+            options_by_id[opt_id].text for opt_id in selected_ids if opt_id in options_by_id
+        ]
+
+        items.append(
+            MyQuestionAnswerItem(
+                question_id=question.id,
+                position=question.position,
+                question_type=question.question_type,
+                prompt=question.prompt,
+                selected_option_ids=selected_ids,
+                selected_option_texts=selected_texts,
+                scale_value=ans.scale_value if ans else None,
+                text_value=ans.text_value if ans else None,
+            )
+        )
+
+    return MyTestAnswersRead(
+        test_id=test.id,
+        test_title=test.title,
+        answers=items,
+    )
