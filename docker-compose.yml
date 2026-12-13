@@ -20,7 +20,7 @@ services:
 
   api:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: testoria-api
     restart: unless-stopped
@@ -28,7 +28,7 @@ services:
       db:
         condition: service_healthy
     env_file:
-      - .env
+      - ./backend/.env
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-testoria}
       MEDIA_ROOT: /app/storage/question_images
