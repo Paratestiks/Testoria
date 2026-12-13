@@ -1,0 +1,27 @@
+.group {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.button {
+  padding: 10px 20px;
+  border-radius: 40px;
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--text-main);
+  font-family: var(--font-body);
+  font-size: 15px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.button:hover {
+  background-color: rgba(0, 0, 0, 0.03);
+}
+
+.active {
+  background-color: var(--text-main);
+  color: #fff;
+  border-color: var(--text-main);
+}

@@ -1,0 +1,12 @@
+.appWrapper {
+  display: flex;
+  gap: 24px;
+  padding: 20px;
+  min-height: 100vh;
+}
+
+.mainContent {
+  flex-grow: 1; /* Занимает всё оставшееся место */
+  padding: 20px 0;
+  max-width: 1200px;
+}

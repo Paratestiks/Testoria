@@ -1,0 +1,19 @@
+.badge {
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Голубая плашка (Ожидает прохождения) */
+.default {
+  background-color: var(--bg-accent-blue);
+  color: var(--text-main);
+}
+
+/* Зеленая плашка (Пройден) */
+.success {
+  background-color: var(--bg-accent-green);
+  color: var(--text-main);
+}

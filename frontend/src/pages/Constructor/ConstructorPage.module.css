@@ -1,0 +1,147 @@
+.pageHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 32px;
+}
+
+.title {
+  font-size: 36px;
+}
+
+.headerActions {
+  display: flex;
+  gap: 12px;
+}
+
+.layoutGrid {
+  display: grid;
+  grid-template-columns: 350px 1fr; /* Левая колонка фиксированная, правая тянется */
+  gap: 24px;
+  align-items: start;
+}
+
+/* Стили для левой колонки */
+.textareaWrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.textarea {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-family: var(--font-body);
+  font-size: 16px;
+  outline: none;
+  resize: vertical; /* Можно растягивать по вертикали */
+  min-height: 80px;
+}
+
+.textarea:focus {
+  border-color: var(--text-main);
+}
+
+.label {
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.visibilityBlock {
+  margin-bottom: 24px;
+}
+
+.questionsList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.questionItem {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* Активный вопрос (голубой) */
+.active {
+  background-color: var(--bg-accent-blue);
+  border-color: var(--text-main);
+}
+
+.addBtn {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+}
+
+/* Стили для правой колонки */
+.cardTitle {
+  font-size: 22px;
+  margin-bottom: 24px;
+  font-family: var(--font-heading);
+}
+
+.subTitle {
+  font-size: 18px;
+  margin-top: 32px;
+  margin-bottom: 16px;
+  font-family: var(--font-heading);
+}
+
+.optionsWrapper, .interpretationWrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.optionRow {
+  display: flex;
+  gap: 12px;
+}
+
+/* Поля ввода внутри правой колонки */
+.optionInput {
+  flex-grow: 1;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-family: var(--font-body);
+  font-size: 15px;
+  outline: none;
+}
+
+.scoreInput {
+  flex: 0 0 80px; /* Фиксированная ширина для баллов */
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-family: var(--font-body);
+  font-size: 15px;
+  text-align: center;
+  outline: none;
+}
+
+.optionInput:focus, .scoreInput:focus {
+  border-color: var(--text-main);
+}
+
+.inputWrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 24px;
+  margin-bottom: 16px;
+}

@@ -1,0 +1,61 @@
+.title {
+  font-size: 36px;
+  margin-bottom: 32px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px; /* Отступ между карточками разных тестов */
+}
+
+.card {
+  padding: 32px;
+}
+
+.cardHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.testName {
+  font-size: 24px;
+  font-family: var(--font-heading);
+}
+
+.date {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: 20px; /* Отступ между вопросами */
+}
+
+.answerRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.question {
+  font-size: 15px;
+  color: var(--text-muted);
+}
+
+.answer {
+  font-size: 16px;
+  color: var(--text-main);
+  font-weight: 500;
+  padding: 12px 16px;
+  background-color: var(--bg-card); /* Чуть выделяем ответ */
+  border-radius: 12px;
+  display: inline-block;
+  align-self: flex-start; /* Плашка по ширине текста */
+}

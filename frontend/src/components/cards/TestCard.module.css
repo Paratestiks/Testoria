@@ -1,0 +1,35 @@
+.testCard {
+  display: flex;
+  flex-direction: column;
+  height: 100%; /* Чтобы все карточки в ряду были одной высоты */
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.questions {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.title {
+  font-size: 22px;
+  margin-bottom: 12px;
+  font-family: var(--font-heading);
+}
+
+.description {
+  font-size: 14px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin-bottom: 24px;
+  flex-grow: 1; /* Прижимает кнопку к низу карточки */
+}
+
+.button {
+  align-self: flex-start; /* Кнопка по размеру текста, а не на всю ширину */
+}

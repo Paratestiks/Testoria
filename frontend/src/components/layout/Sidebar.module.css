@@ -1,0 +1,91 @@
+.sidebar {
+  width: 260px;
+  background-color: var(--bg-card);
+  border-radius: 24px;
+  padding: 32px 20px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 40px); /* Высота экрана минус отступы */
+  position: sticky;
+  top: 20px;
+}
+
+.logo {
+  font-size: 28px;
+  margin-bottom: 40px;
+  padding-left: 12px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-grow: 1; /* Растягивает меню, прижимая карточку пользователя вниз */
+}
+
+.navLink {
+  text-decoration: none;
+  color: var(--text-main);
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 16px;
+  transition: background-color 0.2s;
+}
+
+.navLink:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+/* Класс для активной вкладки */
+.active {
+  background-color: var(--text-main);
+  color: #fff;
+}
+
+.userCard {
+  background-color: var(--bg-accent-blue);
+  padding: 16px;
+  border-radius: 16px;
+}
+
+.userName {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.userRole {
+  font-size: 14px;
+  color: var(--text-main);
+  opacity: 0.8;
+}
+
+/* Обертка для низа сайдбара */
+.bottomSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: auto; /* Прижимает блок к самому низу */
+}
+
+/* Кнопка выхода */
+.logoutBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%; /* Кнопка на всю ширину карточки пользователя */
+  background-color: transparent;
+  border: 1px solid var(--border-color); /* Аккуратная обводка */
+  color: var(--text-main);
+  font-family: var(--font-body);
+  font-size: 15px;
+  cursor: pointer;
+  padding: 12px 16px;
+  border-radius: 40px; /* Сильное скругление, как у основных кнопок */
+  transition: all 0.2s ease;
+}
+
+.logoutBtn:hover {
+  background-color: var(--bg-card); /* Легкий фон при наведении */
+  border-color: var(--text-main); /* Обводка становится темнее */
+}
+

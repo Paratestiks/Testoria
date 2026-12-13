@@ -1,0 +1,28 @@
+.pageHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 32px;
+}
+
+.searchInput {
+  padding: 12px 16px;
+  border-radius: 40px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-family: var(--font-body);
+  font-size: 15px;
+  width: 300px;
+  outline: none;
+}
+
+.searchInput:focus {
+  border-color: var(--text-main);
+}
+
+.grid {
+  display: grid;
+  /* Автоматически создает колонки: минимум 300px, максимум - все доступное место */
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 24px;
+}

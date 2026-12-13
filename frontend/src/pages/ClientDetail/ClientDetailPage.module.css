@@ -1,0 +1,95 @@
+.pageHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 32px;
+}
+
+.title {
+  font-size: 36px;
+}
+
+/* Вот эта магия создает две колонки */
+.grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr; /* Левая колонка чуть шире правой */
+  gap: 24px;
+  align-items: start;
+}
+
+.cardTitle {
+  font-size: 22px;
+  margin-bottom: 24px;
+  font-family: var(--font-heading);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+.listItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.itemTitle {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+
+.itemDate {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.smallBtn {
+  padding: 6px 16px;
+  font-size: 14px;
+}
+
+/* Стили для правой колонки */
+.label {
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.select {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-family: var(--font-body);
+  font-size: 15px;
+  outline: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.selectList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.selectItem {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: #fff;
+  font-size: 15px;
+}
+
+.selectItemActive {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--text-main);
+  background-color: #fff;
+  font-size: 15px;
+}

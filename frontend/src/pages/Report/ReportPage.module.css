@@ -1,0 +1,77 @@
+.pageHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 32px;
+}
+
+.title {
+  font-size: 36px;
+}
+
+.metricsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-bottom: 24px;
+}
+
+.metricCard {
+  display: flex;
+  flex-direction: column;
+}
+
+.metricLabel {
+  font-size: 14px;
+  color: var(--text-main);
+  opacity: 0.8;
+  margin-bottom: 16px;
+}
+
+.metricValue {
+  font-size: 48px;
+  font-family: var(--font-heading);
+  line-height: 1;
+  margin-bottom: 12px;
+}
+
+.metricDesc {
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.tableTitle {
+  font-size: 22px;
+  margin-bottom: 24px;
+  font-family: var(--font-heading);
+}
+
+/* Стили для таблицы */
+.tableWrapper {
+  overflow-x: auto; /* Чтобы на мобилках таблицу можно было скроллить */
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.table th {
+  font-weight: 400;
+  color: var(--text-muted);
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 14px;
+}
+
+.table td {
+  padding: 16px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 15px;
+}
+
+/* Убираем нижнюю границу у последней строки */
+.table tbody tr:last-child td {
+  border-bottom: none;
+}

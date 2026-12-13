@@ -1,0 +1,16 @@
+.card {
+  border-radius: 24px;
+  padding: 32px;
+}
+
+.default {
+  background-color: var(--bg-card);
+}
+
+.blue {
+  background-color: var(--bg-accent-blue);
+}
+
+.green {
+  background-color: var(--bg-accent-green);
+}
