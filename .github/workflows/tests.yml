@@ -38,6 +38,12 @@ jobs:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/testoria
       DB_ECHO: "false"
       JWT_SECRET_KEY: "ci_dummy_secret_key_which_is_long_enough_1234567890"
+      S3_ENDPOINT_URL: "http://127.0.0.1:8333"
+      S3_REGION: "us-east-1"
+      S3_BUCKET: "testoria-media"
+      S3_ACCESS_KEY_ID: "seaweedadmin"
+      S3_SECRET_ACCESS_KEY: "seaweedsecret123"
+      S3_KEY_PREFIX: "media"
 
     steps:
       - name: Checkout repository
