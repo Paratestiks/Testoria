@@ -1,9 +1,13 @@
 from collections.abc import Generator
+from io import BytesIO
+from typing import Any
 
+from botocore.exceptions import ClientError
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import Settings
 from app.core.enums import (
     LinkStatus,
     QuestionType,
@@ -39,6 +43,12 @@ from app.services.exceptions import (
     DomainValidationError,
     ForbiddenError,
     IncompleteTestSubmissionError,
+    NotFoundError,
+)
+from app.services.media_storage import (
+    S3MediaStorage,
+    detect_image_format,
+    detect_image_format_from_key,
 )
 from app.services.relation import (
     create_note,
@@ -57,10 +67,88 @@ from app.services.test import (
     create_question,
     create_test,
     create_test_interpretation,
+    delete_question,
+    delete_question_image,
+    delete_test,
+    get_question_image_bytes,
     submit_test_answers,
     update_question,
+    upload_question_image,
 )
-from app.services.user import create_user
+from app.services.user import (
+    create_user,
+    delete_user_avatar,
+    get_user_avatar_bytes,
+    upsert_user_avatar,
+)
+
+PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    b"\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U"
+    b"\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+WEBP_BYTES = b"RIFF\x1a\x00\x00\x00WEBPVP8 " + b"\x00" * 14
+
+
+class InMemoryS3Client:
+    """Тестовый S3-клиент для проверки работы S3MediaStorage без внешнего сервера."""
+
+    def __init__(self) -> None:
+        self.objects: dict[tuple[str, str], dict[str, Any]] = {}
+        self.force_error_code: str | None = None
+
+    def put_object(
+        self,
+        *,
+        Bucket: str,
+        Key: str,
+        Body: bytes,
+        ContentType: str,
+    ) -> None:
+        if self.force_error_code:
+            raise ClientError(
+                {"Error": {"Code": self.force_error_code, "Message": "S3 error"}},
+                "PutObject",
+            )
+        self.objects[(Bucket, Key)] = {"body": Body, "content_type": ContentType}
+
+    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+        if self.force_error_code:
+            raise ClientError(
+                {"Error": {"Code": self.force_error_code, "Message": "S3 error"}},
+                "GetObject",
+            )
+        item = self.objects.get((Bucket, Key))
+        if item is None:
+            raise ClientError(
+                {"Error": {"Code": "NoSuchKey", "Message": "Not found"}},
+                "GetObject",
+            )
+        return {"Body": BytesIO(item["body"])}
+
+    def delete_object(self, *, Bucket: str, Key: str) -> None:
+        if self.force_error_code and self.force_error_code not in {"NoSuchKey", "404"}:
+            raise ClientError(
+                {"Error": {"Code": self.force_error_code, "Message": "S3 error"}},
+                "DeleteObject",
+            )
+        self.objects.pop((Bucket, Key), None)
+
+
+def _test_settings(max_bytes: int = 1024 * 1024) -> Settings:
+    return Settings(
+        database_url="postgresql+psycopg://postgres:postgres@localhost:5432/testoria",
+        jwt_secret_key="test-secret-key-at-least-32-characters-long",
+        max_image_size_bytes=max_bytes,
+        s3_endpoint_url="http://localhost:8333",
+        s3_region="us-east-1",
+        s3_bucket="testoria-media",
+        s3_access_key_id="seaweedadmin",
+        s3_secret_access_key="seaweedsecret123",
+        s3_key_prefix="media",
+    )
 
 
 @pytest.fixture()
@@ -71,6 +159,13 @@ def db_session() -> Generator[Session, None, None]:
     with session_factory() as session:
         yield session
     Base.metadata.drop_all(engine)
+
+
+@pytest.fixture()
+def s3_env(monkeypatch: pytest.MonkeyPatch) -> tuple[S3MediaStorage, InMemoryS3Client]:
+    client = InMemoryS3Client()
+    monkeypatch.setattr("app.services.media_storage.boto3.client", lambda *args, **kwargs: client)
+    return S3MediaStorage(_test_settings()), client
 
 
 def test_psychologist_registration_and_client_invite_linking(db_session: Session) -> None:
@@ -171,6 +266,253 @@ def test_question_options_validation_and_scale_bounds(db_session: Session) -> No
             actor_id=psy.id,
             payload=QuestionUpdate(scale_min=15),
         )
+
+
+def test_s3_media_storage_and_question_avatar_lifecycle(
+    db_session: Session,
+    s3_env: tuple[S3MediaStorage, InMemoryS3Client],
+) -> None:
+    storage, s3_client = s3_env
+
+    assert detect_image_format(PNG_BYTES) == ("png", "image/png")
+    assert detect_image_format(JPEG_BYTES) == ("jpg", "image/jpeg")
+    assert detect_image_format(WEBP_BYTES) == ("webp", "image/webp")
+    with pytest.raises(ValueError):
+        detect_image_format(b"corrupted-bytes")
+
+    assert detect_image_format_from_key("media/questions/1/abc.jpg") == ("jpg", "image/jpeg")
+    assert detect_image_format_from_key("media/questions/1/abc.png") == ("png", "image/png")
+    assert detect_image_format_from_key("media/questions/1/abc.webp") == ("webp", "image/webp")
+
+    stored = storage.upload_image(
+        folder="questions",
+        owner_id=1,
+        data=PNG_BYTES,
+        content_type="image/png",
+        ext="png",
+    )
+    assert storage.get_bytes(stored.key) == PNG_BYTES
+
+    storage.delete_object(stored.key)
+    with pytest.raises(NotFoundError):
+        storage.get_bytes(stored.key)
+
+    s3_client.force_error_code = "AccessDenied"
+    with pytest.raises(ClientError):
+        storage.get_bytes(stored.key)
+    s3_client.force_error_code = None
+
+    psy = create_user(
+        db_session,
+        UserCreate(
+            email="psy.s3@example.com",
+            password="password123",
+            full_name="Психолог S3",
+            role=UserRole.PSYCHOLOGIST,
+        ),
+    )
+    other_psy = create_user(
+        db_session,
+        UserCreate(
+            email="psy.other@example.com",
+            password="password123",
+            full_name="Другой Психолог",
+            role=UserRole.PSYCHOLOGIST,
+        ),
+    )
+    linked_client = create_user(
+        db_session,
+        UserCreate(
+            email="client.linked@example.com",
+            password="password123",
+            full_name="Связанный Клиент",
+            role=UserRole.CLIENT,
+            invite_token=psy.referral_token,
+        ),
+    )
+    outsider_client = create_user(
+        db_session,
+        UserCreate(
+            email="client.outsider@example.com",
+            password="password123",
+            full_name="Чужой Клиент",
+            role=UserRole.CLIENT,
+        ),
+    )
+
+    test_obj = create_test(
+        db_session,
+        actor=psy,
+        payload=TestCreate(title="Тест с S3 картинками", description=None),
+    )
+    create_recommendation(
+        db_session,
+        actor=psy,
+        payload=TestRecommendationCreate(client_id=linked_client.id, test_id=test_obj.id),
+    )
+    q1 = create_question(
+        db_session,
+        actor_id=psy.id,
+        payload=QuestionCreate(
+            test_id=test_obj.id,
+            question_type=QuestionType.FREE_TEXT,
+            prompt="Вопрос с картинкой",
+            position=1,
+        ),
+    )
+    q2 = create_question(
+        db_session,
+        actor_id=psy.id,
+        payload=QuestionCreate(
+            test_id=test_obj.id,
+            question_type=QuestionType.FREE_TEXT,
+            prompt="Второй вопрос с картинкой",
+            position=2,
+        ),
+    )
+
+    with pytest.raises(DomainValidationError):
+        upload_question_image(
+            db_session,
+            storage,
+            question_id=q1.id,
+            actor=psy,
+            file_bytes=PNG_BYTES,
+            max_size_bytes=10,
+        )
+    with pytest.raises(ForbiddenError):
+        upload_question_image(
+            db_session,
+            storage,
+            question_id=q1.id,
+            actor=other_psy,
+            file_bytes=PNG_BYTES,
+            max_size_bytes=1024 * 1024,
+        )
+
+    q1 = upload_question_image(
+        db_session,
+        storage,
+        question_id=q1.id,
+        actor=psy,
+        file_bytes=PNG_BYTES,
+        max_size_bytes=1024 * 1024,
+    )
+    first_q_key = q1.image_key
+    assert first_q_key is not None
+    assert ("testoria-media", first_q_key) in s3_client.objects
+
+    q1 = upload_question_image(
+        db_session,
+        storage,
+        question_id=q1.id,
+        actor=psy,
+        file_bytes=JPEG_BYTES,
+        max_size_bytes=1024 * 1024,
+    )
+    second_q_key = q1.image_key
+    assert second_q_key is not None and second_q_key != first_q_key
+    assert ("testoria-media", first_q_key) not in s3_client.objects
+    assert ("testoria-media", second_q_key) in s3_client.objects
+
+    img_bytes, img_mime = get_question_image_bytes(
+        db_session,
+        storage,
+        question_id=q1.id,
+        actor=linked_client,
+    )
+    assert img_bytes == JPEG_BYTES
+    assert img_mime == "image/jpeg"
+
+    with pytest.raises(ForbiddenError):
+        get_question_image_bytes(
+            db_session,
+            storage,
+            question_id=q1.id,
+            actor=outsider_client,
+        )
+
+    q1 = delete_question_image(db_session, storage, question_id=q1.id, actor=psy)
+    assert q1.image_key is None
+    assert ("testoria-media", second_q_key) not in s3_client.objects
+
+    q2 = upload_question_image(
+        db_session,
+        storage,
+        question_id=q2.id,
+        actor=psy,
+        file_bytes=WEBP_BYTES,
+        max_size_bytes=1024 * 1024,
+    )
+    q2_key = q2.image_key
+    assert q2_key is not None
+    delete_question(db_session, storage, question_id=q2.id, actor_id=psy.id)
+    assert ("testoria-media", q2_key) not in s3_client.objects
+
+    q3 = create_question(
+        db_session,
+        actor_id=psy.id,
+        payload=QuestionCreate(
+            test_id=test_obj.id,
+            question_type=QuestionType.FREE_TEXT,
+            prompt="Вопрос перед удалением теста",
+            position=3,
+        ),
+    )
+    q3 = upload_question_image(
+        db_session,
+        storage,
+        question_id=q3.id,
+        actor=psy,
+        file_bytes=PNG_BYTES,
+        max_size_bytes=1024 * 1024,
+    )
+    q3_key = q3.image_key
+    assert q3_key is not None
+    delete_test(db_session, storage, test_id=test_obj.id, actor_id=psy.id)
+    assert ("testoria-media", q3_key) not in s3_client.objects
+
+    psy = upsert_user_avatar(
+        db_session,
+        storage,
+        user=psy,
+        file_bytes=PNG_BYTES,
+        max_size_bytes=1024 * 1024,
+    )
+    avatar_key_1 = psy.avatar_key
+    assert avatar_key_1 is not None
+
+    psy = upsert_user_avatar(
+        db_session,
+        storage,
+        user=psy,
+        file_bytes=WEBP_BYTES,
+        max_size_bytes=1024 * 1024,
+    )
+    avatar_key_2 = psy.avatar_key
+    assert avatar_key_2 is not None and avatar_key_2 != avatar_key_1
+    assert ("testoria-media", avatar_key_1) not in s3_client.objects
+
+    av_bytes, av_mime = get_user_avatar_bytes(
+        db_session,
+        storage,
+        target_user_id=psy.id,
+        actor=linked_client,
+    )
+    assert av_bytes == WEBP_BYTES
+    assert av_mime == "image/webp"
+
+    with pytest.raises(ForbiddenError):
+        get_user_avatar_bytes(
+            db_session,
+            storage,
+            target_user_id=psy.id,
+            actor=outsider_client,
+        )
+
+    psy = delete_user_avatar(db_session, storage, user=psy)
+    assert psy.avatar_key is None
+    assert ("testoria-media", avatar_key_2) not in s3_client.objects
 
 
 def test_submit_guard_scoring_interpretation_reassignment_and_client_visibility(
