@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "testoria-app",
+      "credentials": [
+        {
+          "accessKey": "seaweedadmin",
+          "secretKey": "seaweedsecret123"
+        }
+      ],
+      "actions": ["Read", "Write", "List", "Tagging", "Admin"]
+    }
+  ]
+}

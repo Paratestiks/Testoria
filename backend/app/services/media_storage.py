@@ -1,89 +1,99 @@
-from pathlib import Path
-import uuid
+from __future__ import annotations
 
-from app.core.config import settings
-from app.services.exceptions import DomainValidationError, NotFoundError
+from dataclasses import dataclass
+from uuid import uuid4
 
-_SIGNATURES: list[tuple[bytes, str, str]] = [
-    (b"\xff\xd8\xff", ".jpg", "image/jpeg"),
-    (b"\x89PNG\r\n\x1a\n", ".png", "image/png"),
-    (b"RIFF", ".webp", "image/webp"),
-]
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+from app.core.config import Settings
+from app.services.exceptions import NotFoundError
 
 
-def _detect_image_format(data: bytes) -> tuple[str, str]:
+@dataclass(frozen=True)
+class StoredObject:
+    key: str
+    content_type: str
+    size_bytes: int
+
+
+def detect_image_format(data: bytes) -> tuple[str, str]:
     if data.startswith(b"\xff\xd8\xff"):
-        return ".jpg", "image/jpeg"
+        return "jpg", "image/jpeg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png", "image/png"
-    if len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-        return ".webp", "image/webp"
-    raise DomainValidationError("Поддерживаются только изображения форматов JPEG, PNG и WebP")
+        return "png", "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    raise ValueError("Unsupported image format. Allowed: JPEG, PNG, WEBP.")
 
 
-class LocalQuestionImageStorage:
+def detect_image_format_from_key(key: str) -> tuple[str, str]:
+    lower = key.lower()
+    if lower.endswith(".jpg") or lower.endswith(".jpeg"):
+        return "jpg", "image/jpeg"
+    if lower.endswith(".png"):
+        return "png", "image/png"
+    if lower.endswith(".webp"):
+        return "webp", "image/webp"
+    return "bin", "application/octet-stream"
 
-    def __init__(self, root_dir: Path | None = None, max_size_bytes: int | None = None) -> None:
-        self.root_dir = Path(root_dir or settings.media_root)
-        self.max_size_bytes = max_size_bytes if max_size_bytes is not None else settings.max_image_size_bytes
 
-    def ensure_dir(self) -> None:
-        self.root_dir.mkdir(parents=True, exist_ok=True)
+class S3MediaStorage:
+    def __init__(self, settings: Settings) -> None:
+        self._bucket = settings.s3_bucket
+        self._prefix = settings.s3_key_prefix.strip("/")
+        self._client = boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint_url,
+            region_name=settings.s3_region,
+            aws_access_key_id=settings.s3_access_key_id,
+            aws_secret_access_key=settings.s3_secret_access_key,
+            config=Config(
+                signature_version="s3v4",
+                retries={"max_attempts": 3, "mode": "standard"},
+            ),
+        )
 
-    def save_image(self, content: bytes, question_id: int) -> tuple[str, str]:
-        """Сохраняет файл и возвращает (stored_filename, public_url)."""
-        if not content:
-            raise DomainValidationError("Файл изображения пуст")
-        if len(content) > self.max_size_bytes:
-            raise DomainValidationError(
-                f"Размер изображения превышает допустимый лимит ({self.max_size_bytes} байт)"
-            )
+    def _build_key(self, folder: str, owner_id: int, ext: str) -> str:
+        clean_folder = folder.strip("/")
+        name = f"{uuid4().hex}.{ext}"
+        if self._prefix:
+            return f"{self._prefix}/{clean_folder}/{owner_id}/{name}"
+        return f"{clean_folder}/{owner_id}/{name}"
 
-        extension, _ = _detect_image_format(content)
-        self.ensure_dir()
+    def upload_image(self, *, folder: str, owner_id: int, data: bytes, content_type: str, ext: str) -> StoredObject:
+        key = self._build_key(folder=folder, owner_id=owner_id, ext=ext)
+        self._client.put_object(
+            Bucket=self._bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
+        return StoredObject(key=key, content_type=content_type, size_bytes=len(data))
 
-        filename = f"q{question_id}_{uuid.uuid4().hex}{extension}"
-        target_path = self.root_dir / filename
-        target_path.write_bytes(content)
-
-        url_prefix = settings.media_url_prefix.rstrip("/")
-        image_url = f"{url_prefix}/{filename}"
-        return filename, image_url
-
-    def resolve_safe_path(self, filename: str) -> Path:
-        """Защита от path traversal"""
-        if not filename or Path(filename).name != filename or "/" in filename or "\\" in filename:
-            raise DomainValidationError("Некорректное имя файла изображения")
-
-        self.ensure_dir()
-        base_resolved = self.root_dir.resolve()
-        candidate = (self.root_dir / filename).resolve()
-
-        if base_resolved not in candidate.parents:
-            raise DomainValidationError("Недопустимый путь к файлу")
-        if not candidate.is_file():
-            raise NotFoundError("Файл изображения не найден")
-
-        return candidate
-
-    def get_file_for_serving(self, filename: str) -> tuple[Path, str]:
-        path = self.resolve_safe_path(filename)
-        raw = path.read_bytes()
-        _, media_type = _detect_image_format(raw)
-        return path, media_type
-
-    def delete_by_url(self, image_url: str | None) -> None:
-        if not image_url:
+    def delete_object(self, key: str | None) -> None:
+        if not key:
             return
-        prefix = settings.media_url_prefix.rstrip("/") + "/"
-        if not image_url.startswith(prefix):
-            return
-        filename = image_url.removeprefix(prefix)
-        if not filename or Path(filename).name != filename:
-            return
-        path = self.root_dir / filename
-        if path.is_file():
-            path.unlink(missing_ok=True)
+        try:
+            self._client.delete_object(Bucket=self._bucket, Key=key)
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code not in {"NoSuchKey", "404"}:
+                raise
 
+    def get_bytes(self, key: str) -> bytes:
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=key)
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            status_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in {"NoSuchKey", "404"} or status_code == 404:
+                raise NotFoundError("Файл не найден в хранилище") from exc
+            raise
 
-question_image_storage = LocalQuestionImageStorage()
+        body = response["Body"]
+        try:
+            return body.read()
+        finally:
+            body.close()
