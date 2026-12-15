@@ -58,6 +58,7 @@ def test_user_create_and_read_from_orm() -> None:
         full_name=payload.full_name,
         role=payload.role,
         referral_token="ref_anna_01",
+        avatar_key="media/avatars/1/avatar.png",
         created_at=datetime(2026, 12, 9, 12, 0, 0),
     )
     read_schema = UserRead.model_validate(orm_user)
@@ -66,6 +67,7 @@ def test_user_create_and_read_from_orm() -> None:
     assert read_schema.email == "anna.psy@example.com"
     assert read_schema.role == UserRole.PSYCHOLOGIST
     assert read_schema.referral_token == "ref_anna_01"
+    assert read_schema.avatar_key == "media/avatars/1/avatar.png"
     assert not hasattr(read_schema, "password_hash")
 
 
@@ -73,6 +75,8 @@ def test_question_schemas_without_points_and_with_options() -> None:
     assert "points" not in QuestionCreate.model_fields
     assert "points" not in QuestionUpdate.model_fields
     assert "points" not in QuestionRead.model_fields
+    assert "image_url" not in QuestionRead.model_fields
+    assert "image_key" in QuestionRead.model_fields
 
     choice_question = QuestionCreate(
         test_id=1,
@@ -201,7 +205,7 @@ def test_question_and_telemetry_read_from_orm() -> None:
         test_id=2,
         question_type=QuestionType.SINGLE_CHOICE,
         prompt="Выберите вариант",
-        image_url=None,
+        image_key="media/questions/2/q10.webp",
         position=2,
         scale_min=None,
         scale_max=None,
@@ -210,6 +214,7 @@ def test_question_and_telemetry_read_from_orm() -> None:
 
     question_read = QuestionRead.model_validate(orm_question)
     assert question_read.id == 10
+    assert question_read.image_key == "media/questions/2/q10.webp"
     assert len(question_read.options) == 1
     assert question_read.options[0].points == 2
 

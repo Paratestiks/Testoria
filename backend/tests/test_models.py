@@ -42,8 +42,14 @@ def test_question_has_no_points_column_and_supports_options_and_interpretations(
     db_session: Session,
 ) -> None:
     assert not hasattr(QuestionBase, "points")
+    assert not hasattr(QuestionBase, "image_url")
     question_columns = {col.name for col in QuestionBase.__table__.columns}
     assert "points" not in question_columns
+    assert "image_url" not in question_columns
+    assert "image_key" in question_columns
+
+    user_columns = {col.name for col in UserBase.__table__.columns}
+    assert "avatar_key" in user_columns
 
     author = UserBase(
         email="doc@example.com",
@@ -51,6 +57,7 @@ def test_question_has_no_points_column_and_supports_options_and_interpretations(
         full_name="Психолог Тест",
         role=UserRole.PSYCHOLOGIST,
         referral_token="ref_doc",
+        avatar_key="media/avatars/1/doc.png",
     )
     client = UserBase(
         email="client1@example.com",
@@ -73,7 +80,7 @@ def test_question_has_no_points_column_and_supports_options_and_interpretations(
         test_id=test_obj.id,
         question_type=QuestionType.SINGLE_CHOICE,
         prompt="Выберите один вариант",
-        image_url="/api/v1/tests/media/q1.png",
+        image_key="media/questions/1/q1.png",
         position=1,
     )
     db_session.add(choice_question)
@@ -101,6 +108,8 @@ def test_question_has_no_points_column_and_supports_options_and_interpretations(
     db_session.add_all([opt_low, opt_high, interp])
     db_session.commit()
 
+    assert author.avatar_key == "media/avatars/1/doc.png"
+    assert choice_question.image_key == "media/questions/1/q1.png"
     assert len(choice_question.options) == 2
     assert {opt.points for opt in choice_question.options} == {1, 5}
     assert len(test_obj.interpretations) == 1
@@ -152,7 +161,7 @@ def test_create_users_link_note_recommendation_and_telemetry(db_session: Session
         test_id=test_obj.id,
         question_type=QuestionType.FREE_TEXT,
         prompt="Что лишнее на картинке?",
-        image_url="/api/v1/tests/media/q1.png",
+        image_key="media/questions/1/q1.png",
         position=1,
     )
     db_session.add_all([recommendation, question])

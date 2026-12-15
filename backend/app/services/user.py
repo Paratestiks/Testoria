@@ -1,13 +1,25 @@
 import secrets
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.enums import LinkStatus, UserRole
 from app.core.security import hash_password
 from app.models import PsychologistClientLinkBase, UserBase
 from app.schemas.user import UserCreate, UserUpdate
-from app.services.exceptions import ConflictError, DomainValidationError, NotFoundError
+from app.services.exceptions import (
+    ConflictError,
+    DomainValidationError,
+    ForbiddenError,
+    NotFoundError,
+)
+from app.services.media_storage import (
+    S3MediaStorage,
+    detect_image_format,
+    detect_image_format_from_key,
+)
+from app.services.test import detect_image_format_from_key
+
 
 def _generate_referral_token(db: Session) -> str:
     for _ in range(10):
@@ -93,3 +105,96 @@ def update_user(db: Session, user_id: int, payload: UserUpdate) -> UserBase:
     db.commit()
     db.refresh(user)
     return user
+
+
+def upsert_user_avatar(
+    db: Session,
+    storage: S3MediaStorage,
+    *,
+    user: UserBase,
+    file_bytes: bytes,
+    max_size_bytes: int,
+) -> UserBase:
+    if not file_bytes:
+        raise DomainValidationError("Загруженный файл пуст")
+    if len(file_bytes) > max_size_bytes:
+        raise DomainValidationError("Размер файла превышает максимально допустимый")
+
+    try:
+        ext, content_type = detect_image_format(file_bytes)
+    except ValueError as exc:
+        raise DomainValidationError(str(exc)) from exc
+
+    old_key = user.avatar_key
+    stored = storage.upload_image(
+        folder="avatars",
+        owner_id=user.id,
+        data=file_bytes,
+        content_type=content_type,
+        ext=ext,
+    )
+
+    user.avatar_key = stored.key
+    db.commit()
+    db.refresh(user)
+
+    if old_key and old_key != stored.key:
+        storage.delete_object(old_key)
+
+    return user
+
+
+def delete_user_avatar(
+    db: Session,
+    storage: S3MediaStorage,
+    *,
+    user: UserBase,
+) -> UserBase:
+    old_key = user.avatar_key
+    user.avatar_key = None
+    db.commit()
+    db.refresh(user)
+
+    storage.delete_object(old_key)
+    return user
+
+
+def get_user_avatar_bytes(
+    db: Session,
+    storage: S3MediaStorage,
+    *,
+    target_user_id: int,
+    actor: UserBase,
+) -> tuple[bytes, str]:
+    target_user = get_user_by_id(db, target_user_id)
+
+    if actor.id != target_user.id:
+        has_active_link = (
+            db.scalar(
+                select(PsychologistClientLinkBase.id).where(
+                    and_(
+                        PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+                        or_(
+                            and_(
+                                PsychologistClientLinkBase.psychologist_id == actor.id,
+                                PsychologistClientLinkBase.client_id == target_user.id,
+                            ),
+                            and_(
+                                PsychologistClientLinkBase.psychologist_id == target_user.id,
+                                PsychologistClientLinkBase.client_id == actor.id,
+                            ),
+                        ),
+                    )
+                )
+            )
+            is not None
+        )
+        if not has_active_link:
+            raise ForbiddenError("Нет доступа к аватару этого пользователя")
+
+    if not target_user.avatar_key:
+        raise NotFoundError("Аватар пользователя не найден")
+
+    _, content_type = detect_image_format_from_key(target_user.avatar_key)
+    data = storage.get_bytes(target_user.avatar_key)
+    return data, content_type

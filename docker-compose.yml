@@ -27,16 +27,56 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
     env_file:
       - ./backend/.env
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-testoria}
-      MEDIA_ROOT: /app/storage/question_images
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_BUCKET: ${S3_BUCKET:-testoria-media}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-seaweedadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-seaweedsecret123}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_KEY_PREFIX: ${S3_KEY_PREFIX:-media}
     ports:
       - "${API_PORT:-8000}:8000"
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    container_name: testoria-seaweedfs
+    command: >
+      server -filer -s3 -s3.config=/etc/seaweedfs/s3.json
+      -master.port=9333 -volume.port=8080 -filer.port=8888 -s3.port=8333
+      -dir=/data
+    ports:
+      - "8333:8333"
+      - "8888:8888"
+      - "9333:9333"
     volumes:
-      - question_images_data:/app/storage/question_images
+      - seaweedfs_data:/data
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  seaweedfs-init:
+    image: amazon/aws-cli:latest
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-seaweedadmin}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-seaweedsecret123}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+    entrypoint: >
+      /bin/sh -c "
+      aws --endpoint-url http://seaweedfs:8333 s3 mb s3://${S3_BUCKET:-testoria-media} || true
+      "
 
 volumes:
   postgres_data:
-  question_images_data:
+  seaweedfs_data:

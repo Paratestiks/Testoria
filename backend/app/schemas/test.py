@@ -59,7 +59,6 @@ class TestInterpretationRead(BaseModel):
 class QuestionBaseSchema(BaseModel):
     question_type: QuestionType
     prompt: str = Field(min_length=1)
-    image_url: str | None = Field(default=None, max_length=512)
     position: int = Field(ge=1)
     scale_min: int | None = None
     scale_max: int | None = None
@@ -78,7 +77,6 @@ class QuestionCreate(QuestionBaseSchema):
 class QuestionUpdate(BaseModel):
     question_type: QuestionType | None = None
     prompt: str | None = Field(default=None, min_length=1)
-    image_url: str | None = Field(default=None, max_length=512)
     position: int | None = Field(default=None, ge=1)
     scale_min: int | None = None
     scale_max: int | None = None
@@ -95,11 +93,7 @@ class QuestionRead(QuestionBaseSchema):
     id: int
     test_id: int
     options: list[QuestionOptionRead] = []
-
-
-class QuestionImageUploadResponse(BaseModel):
-    question_id: int
-    image_url: str
+    image_key: str | None = None
 
 
 class TestBaseSchema(BaseModel):

@@ -1,6 +1,6 @@
 from collections.abc import Generator
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from io import BytesIO
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -10,13 +10,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.config import settings
+from app.api.v1.deps import get_media_storage
+from app.core.config import Settings, settings
 from app.core.enums import QuestionType, RecommendationStatus, TextInputEventType, UserRole
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
-import app.models  # noqa: F401
-from app.services.media_storage import question_image_storage
+import app.models
+from app.services.media_storage import S3MediaStorage
 
 PNG_BYTES = (
     b"\x89PNG\r\n\x1a\n"
@@ -27,10 +28,49 @@ PNG_BYTES = (
 JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
 
 
+class FakeS3Client:
+    """In-memory клиент S3 для E2E-тестов без поднятого SeaweedFS."""
+
+    def __init__(self) -> None:
+        self.objects: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def put_object(
+        self,
+        *,
+        Bucket: str,
+        Key: str,
+        Body: bytes,
+        ContentType: str,
+    ) -> None:
+        self.objects[(Bucket, Key)] = {"body": Body, "content_type": ContentType}
+
+    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+        item = self.objects[(Bucket, Key)]
+        return {"Body": BytesIO(item["body"])}
+
+    def delete_object(self, *, Bucket: str, Key: str) -> None:
+        self.objects.pop((Bucket, Key), None)
+
+
+def _test_s3_settings() -> Settings:
+    return Settings(
+        database_url="postgresql+psycopg://postgres:postgres@localhost:5432/testoria",
+        jwt_secret_key="test-secret-key-at-least-32-characters-long",
+        max_image_size_bytes=settings.max_image_size_bytes,
+        s3_endpoint_url="http://localhost:8333",
+        s3_region="us-east-1",
+        s3_bucket="testoria-media",
+        s3_access_key_id="seaweedadmin",
+        s3_secret_access_key="seaweedsecret123",
+        s3_key_prefix="media",
+    )
+
+
 @pytest.fixture()
-def api_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
-    media_dir = tmp_path / "question_images"
-    monkeypatch.setattr(question_image_storage, "root_dir", media_dir)
+def api_client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
+    fake_s3 = FakeS3Client()
+    monkeypatch.setattr("app.services.media_storage.boto3.client", lambda *args, **kwargs: fake_s3)
+    storage = S3MediaStorage(_test_s3_settings())
 
     engine = create_engine(
         "sqlite://",
@@ -47,6 +87,7 @@ def api_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Tes
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_media_storage] = lambda: storage
 
     with TestClient(app) as client:
         yield client
@@ -218,10 +259,10 @@ def test_links_rules_and_many_to_many(api_client: TestClient) -> None:
     assert active_after.json()[0]["client_id"] == client1["id"]
 
 
-def test_test_builder_options_interpretations_and_question_image_storage(
+def test_test_builder_options_interpretations_and_question_image_s3_storage(
     api_client: TestClient,
 ) -> None:
-    _, psy_headers = _register_and_login(
+    psy, psy_headers = _register_and_login(
         api_client,
         email="builder.psy@example.com",
         password="password123",
@@ -234,6 +275,7 @@ def test_test_builder_options_interpretations_and_question_image_storage(
         password="password123",
         full_name="Клиент",
         role=UserRole.CLIENT,
+        invite_token=psy["referral_token"],
     )
 
     forbidden_test = api_client.post(
@@ -251,7 +293,6 @@ def test_test_builder_options_interpretations_and_question_image_storage(
     assert test_resp.status_code == 201
     test_id = test_resp.json()["id"]
 
-    # Вопрос с выбором варианта без options отклоняется -> 400
     empty_options_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
@@ -265,7 +306,6 @@ def test_test_builder_options_interpretations_and_question_image_storage(
     )
     assert empty_options_resp.status_code == 400
 
-    # Создаём вопрос со шкалой (без поля points)
     q_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
@@ -282,7 +322,6 @@ def test_test_builder_options_interpretations_and_question_image_storage(
     assert "points" not in q_resp.json()
     question_id = q_resp.json()["id"]
 
-    # Добавляем вопрос с вариантами и проверяем CRUD опций
     choice_q_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
@@ -315,7 +354,6 @@ def test_test_builder_options_interpretations_and_question_image_storage(
     assert patch_opt_resp.status_code == 200
     assert patch_opt_resp.json()["points"] == 4
 
-    # Добавляем интерпретацию и проверяем защиту от пересекающихся диапазонов
     interp1_resp = api_client.post(
         f"/api/v1/tests/{test_id}/interpretations",
         headers=psy_headers,
@@ -353,33 +391,67 @@ def test_test_builder_options_interpretations_and_question_image_storage(
     )
     assert del_opt_resp.status_code == 204
 
-    # Проверяем валидацию сигнатур и загрузку/удаление изображений
-    bad_upload = api_client.post(
+    bad_upload = api_client.put(
         f"/api/v1/tests/questions/{question_id}/image",
         headers=psy_headers,
         files={"file": ("malware.png", b"not-an-image-bytes", "image/png")},
     )
     assert bad_upload.status_code == 400
 
-    good_upload = api_client.post(
+    good_upload = api_client.put(
         f"/api/v1/tests/questions/{question_id}/image",
         headers=psy_headers,
         files={"file": ("diagram.png", PNG_BYTES, "image/png")},
     )
-    assert good_upload.status_code == 201
-    image_url = good_upload.json()["image_url"]
-    filename = image_url.rsplit("/", maxsplit=1)[-1]
+    assert good_upload.status_code == 200
+    first_image_key = good_upload.json()["image_key"]
+    assert first_image_key is not None
 
-    media_resp = api_client.get(f"/api/v1/tests/media/{filename}")
+    replaced_upload = api_client.put(
+        f"/api/v1/tests/questions/{question_id}/image",
+        headers=psy_headers,
+        files={"file": ("diagram.jpg", JPEG_BYTES, "image/jpeg")},
+    )
+    assert replaced_upload.status_code == 200
+    second_image_key = replaced_upload.json()["image_key"]
+    assert second_image_key is not None and second_image_key != first_image_key
+
+    media_resp = api_client.get(
+        f"/api/v1/tests/questions/{question_id}/image",
+        headers=client_headers,
+    )
     assert media_resp.status_code == 200
-    assert media_resp.content == PNG_BYTES
+    assert media_resp.content == JPEG_BYTES
+    assert media_resp.headers["content-type"].startswith("image/jpeg")
 
     del_img_resp = api_client.delete(
         f"/api/v1/tests/questions/{question_id}/image",
         headers=psy_headers,
     )
     assert del_img_resp.status_code == 200
-    assert del_img_resp.json()["image_url"] is None
+    assert del_img_resp.json()["image_key"] is None
+
+    avatar_put = api_client.put(
+        "/api/v1/users/me/avatar",
+        headers=psy_headers,
+        files={"file": ("avatar.png", PNG_BYTES, "image/png")},
+    )
+    assert avatar_put.status_code == 200
+    assert avatar_put.json()["avatar_key"] is not None
+
+    avatar_get = api_client.get(
+        f"/api/v1/users/{psy['id']}/avatar",
+        headers=client_headers,
+    )
+    assert avatar_get.status_code == 200
+    assert avatar_get.content == PNG_BYTES
+
+    avatar_del = api_client.delete(
+        "/api/v1/users/me/avatar",
+        headers=psy_headers,
+    )
+    assert avatar_del.status_code == 200
+    assert avatar_del.json()["avatar_key"] is None
 
 
 def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
@@ -428,7 +500,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     assert test_resp.status_code == 201
     test_id = test_resp.json()["id"]
 
-    # Вопрос 1: одиночный выбор с баллами на вариантах
     q1_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
@@ -443,7 +514,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
             ],
         },
     )
-    # Вопрос 2: шкала 1..5
     q2_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
@@ -456,7 +526,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
             "scale_max": 5,
         },
     )
-    # Вопрос 3: свободный текст
     q3_resp = api_client.post(
         f"/api/v1/tests/{test_id}/questions",
         headers=psy_headers,
@@ -477,7 +546,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     q2_id = q2_resp.json()["id"]
     q3_id = q3_resp.json()["id"]
 
-    # Настраиваем диапазоны интерпретации: 2..5 (низкий) и 6..11 (повышенный)
     interp_low = api_client.post(
         f"/api/v1/tests/{test_id}/interpretations",
         headers=psy_headers,
@@ -549,7 +617,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     assert batch_events_resp.status_code == 201
     assert len(batch_events_resp.json()) == 2
 
-    # "Защита от дураков": не отвечен 3-й вопрос -> получаем missing_question_positions=[3]
     incomplete_submit = api_client.post(
         f"/api/v1/tests/{test_id}/submit",
         headers=client_headers,
@@ -574,7 +641,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     target_rec_before = next(item for item in recs_before if item["id"] == rec_id)
     assert target_rec_before["status"] == RecommendationStatus.PENDING.value
 
-    # Полная отправка: 6 (вариант в q1) + 4 (шкала в q2) + 0 (текст в q3) = 10 баллов
     complete_submit = api_client.post(
         f"/api/v1/tests/{test_id}/submit",
         headers=client_headers,
@@ -606,7 +672,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     target_rec_after = next(item for item in recs_after if item["id"] == rec_id)
     assert target_rec_after["status"] == RecommendationStatus.COMPLETED.value
 
-    # Клиент видит только свои ответы без баллов и интерпретации
     my_answers_resp = api_client.get(
         f"/api/v1/telemetry/tests/{test_id}/my-answers",
         headers=client_headers,
@@ -619,14 +684,12 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     assert my_answers_body["answers"][0]["selected_option_texts"] == ["Сложно сосредоточиться"]
     assert "score_earned" not in my_answers_body["answers"][0]
 
-    # Клиенту запрещён доступ к психолог-отчёту с баллами и интерпретацией
     client_report_forbidden = api_client.get(
         f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/report",
         headers=client_headers,
     )
     assert client_report_forbidden.status_code == 403
 
-    # После завершения теста изменить ответ нельзя
     locked_draft = api_client.put(
         "/api/v1/telemetry/answers",
         headers=client_headers,
@@ -634,7 +697,6 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     )
     assert locked_draft.status_code == 400
 
-    # Привязанный психолог получает полный отчёт с баллами (10) и интерпретацией
     psy_report_resp = api_client.get(
         f"/api/v1/telemetry/tests/{test_id}/clients/{client_user['id']}/report",
         headers=psy_headers,
@@ -667,5 +729,3 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
         headers=other_psy_headers,
     )
     assert other_psy_report.status_code == 403
-
-    

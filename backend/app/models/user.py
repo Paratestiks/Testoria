@@ -28,6 +28,7 @@ class UserBase(Base):
         ),
         nullable=False,
     )
+    avatar_key: Mapped[str | None] = mapped_column(String(512), nullable=True, default=None)
     referral_token: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=False),

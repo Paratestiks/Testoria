@@ -1,16 +1,15 @@
-import asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_current_user
+from app.api.v1.deps import get_current_user, get_media_storage
+from app.core.config import settings
 from app.db.session import get_db
 from app.models import QuestionBase, TestBase, UserBase
+from app.models.test import QuestionOptionBase, TestInterpretationBase
 from app.schemas.test import (
     QuestionCreate,
-    QuestionImageUploadResponse,
     QuestionOptionCreate,
     QuestionOptionRead,
     QuestionOptionUpdate,
@@ -25,7 +24,7 @@ from app.schemas.test import (
     TestSubmitResponse,
     TestUpdate,
 )
-from app.services.media_storage import question_image_storage
+from app.services.media_storage import S3MediaStorage
 from app.services.test import (
     add_question_option,
     create_question,
@@ -36,6 +35,7 @@ from app.services.test import (
     delete_question_option,
     delete_test,
     delete_test_interpretation,
+    get_question_image_bytes,
     get_test_detail,
     list_tests,
     submit_test_answers,
@@ -44,18 +44,8 @@ from app.services.test import (
     update_test,
     upload_question_image,
 )
-from app.models.test import QuestionOptionBase, TestInterpretationBase
 
 router = APIRouter(prefix="/tests", tags=["tests"])
-
-
-@router.get(
-    "/media/{filename}",
-    summary="Получить картинку вопроса из внутреннего хранилища",
-)
-def get_question_media(filename: str) -> FileResponse:
-    file_path, media_type = question_image_storage.get_file_for_serving(filename)
-    return FileResponse(path=file_path, media_type=media_type)
 
 
 @router.post(
@@ -121,8 +111,9 @@ def remove_test(
     test_id: int,
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    storage: Annotated[S3MediaStorage, Depends(get_media_storage)],
 ) -> None:
-    delete_test(db=db, test_id=test_id, actor_id=current_user.id)
+    delete_test(db=db, storage=storage, test_id=test_id, actor_id=current_user.id)
 
 
 @router.post(
@@ -169,34 +160,33 @@ def remove_question(
     question_id: int,
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    storage: Annotated[S3MediaStorage, Depends(get_media_storage)],
 ) -> None:
-    delete_question(db=db, question_id=question_id, actor_id=current_user.id)
+    delete_question(db=db, storage=storage, question_id=question_id, actor_id=current_user.id)
 
 
-@router.post(
+@router.put(
     "/questions/{question_id}/image",
-    response_model=QuestionImageUploadResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Загрузить картинку к вопросу во внутреннее хранилище",
+    response_model=QuestionRead,
+    summary="Загрузить или обновить картинку вопроса",
 )
-async def upload_image_for_question(
+def put_question_image(
     question_id: int,
     file: Annotated[UploadFile, File(...)],
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
-) -> QuestionImageUploadResponse:
-    content = await file.read()
-    question = await asyncio.to_thread(
-        upload_question_image,
-        db=db,
+    storage: Annotated[S3MediaStorage, Depends(get_media_storage)],
+) -> QuestionRead:
+    content = file.file.read()
+    question = upload_question_image(
+        db,
+        storage,
         question_id=question_id,
-        actor_id=current_user.id,
-        file_content=content,
+        actor=current_user,
+        file_bytes=content,
+        max_size_bytes=settings.max_image_size_bytes,
     )
-    return QuestionImageUploadResponse(
-        question_id=question.id,
-        image_url=question.image_url or "",
-    )
+    return QuestionRead.model_validate(question)
 
 
 @router.delete(
@@ -208,8 +198,35 @@ def remove_image_from_question(
     question_id: int,
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
-) -> QuestionBase:
-    return delete_question_image(db=db, question_id=question_id, actor_id=current_user.id)
+    storage: Annotated[S3MediaStorage, Depends(get_media_storage)],
+) -> QuestionRead:
+    question = delete_question_image(
+        db,
+        storage,
+        question_id=question_id,
+        actor=current_user,
+    )
+    return QuestionRead.model_validate(question)
+
+
+@router.get(
+    "/questions/{question_id}/image",
+    summary="Получить картинку вопроса",
+)
+def read_question_image(
+    question_id: int,
+    current_user: Annotated[UserBase, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    storage: Annotated[S3MediaStorage, Depends(get_media_storage)],
+) -> Response:
+    data, content_type = get_question_image_bytes(
+        db,
+        storage,
+        question_id=question_id,
+        actor=current_user,
+    )
+    return Response(content=data, media_type=content_type)
+
 
 @router.post(
     "/questions/{question_id}/options",
