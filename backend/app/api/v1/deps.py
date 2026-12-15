@@ -1,3 +1,4 @@
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends
@@ -5,9 +6,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.security import TokenError, decode_and_validate_token
+from app.core.config import settings
 from app.db.session import get_db
 from app.models import UserBase
 from app.services.exceptions import AuthenticationError
+from app.services.media_storage import S3MediaStorage
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -33,3 +36,7 @@ def get_current_user(
         raise AuthenticationError("Роль пользователя изменилась, выполните вход заново")
 
     return user
+
+@lru_cache
+def get_media_storage() -> S3MediaStorage:
+    return S3MediaStorage(settings)
