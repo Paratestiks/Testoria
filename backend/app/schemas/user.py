@@ -27,3 +27,4 @@ class UserRead(UserBaseSchema):
     id: int
     referral_token: str | None = None
     created_at: datetime
+    avatar_key: str | None = None
