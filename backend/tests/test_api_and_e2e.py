@@ -729,3 +729,65 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
         headers=other_psy_headers,
     )
     assert other_psy_report.status_code == 403
+
+def test_list_and_search_tests_api(api_client: TestClient) -> None:
+    _, psy1_headers = _register_and_login(
+        api_client,
+        email="filter.psy1@example.com",
+        password="password123",
+        full_name="Психолог Фильтр 1",
+        role=UserRole.PSYCHOLOGIST,
+    )
+    psy2, psy2_headers = _register_and_login(
+        api_client,
+        email="filter.psy2@example.com",
+        password="password123",
+        full_name="Психолог Фильтр 2",
+        role=UserRole.PSYCHOLOGIST,
+    )
+
+    r1 = api_client.post(
+        "/api/v1/tests",
+        headers=psy1_headers,
+        json={"title": "Диагностика стресса", "description": None},
+    )
+    r2 = api_client.post(
+        "/api/v1/tests",
+        headers=psy2_headers,
+        json={"title": "Диагностика сна", "description": None},
+    )
+    r3 = api_client.post(
+        "/api/v1/tests",
+        headers=psy2_headers,
+        json={"title": "Опросник самооценки", "description": None},
+    )
+    assert r1.status_code == 201
+    assert r2.status_code == 201
+    assert r3.status_code == 201
+
+    search_resp = api_client.get(
+        "/api/v1/tests",
+        headers=psy1_headers,
+        params={"q": "диагностика"},
+    )
+    assert search_resp.status_code == 200
+    assert {item["title"] for item in search_resp.json()} == {
+        "Диагностика стресса",
+        "Диагностика сна",
+    }
+
+    combined_resp = api_client.get(
+        "/api/v1/tests",
+        headers=psy1_headers,
+        params={"q": "диагностика", "author_id": psy2["id"]},
+    )
+    assert combined_resp.status_code == 200
+    assert [item["title"] for item in combined_resp.json()] == ["Диагностика сна"]
+
+    empty_search_resp = api_client.get(
+        "/api/v1/tests",
+        headers=psy1_headers,
+        params={"q": "несуществующий_заголовок_xyz"},
+    )
+    assert empty_search_resp.status_code == 200
+    assert empty_search_resp.json() == []

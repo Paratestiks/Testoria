@@ -71,6 +71,7 @@ from app.services.test import (
     delete_question_image,
     delete_test,
     get_question_image_bytes,
+    list_tests,
     submit_test_answers,
     update_question,
     upload_question_image,
@@ -801,3 +802,60 @@ def test_disconnect_link_and_batch_telemetry_events(db_session: Session) -> None
     )
     assert disconnected.status == LinkStatus.DISCONNECTED
     assert disconnected.disconnected_at is not None
+
+def test_list_tests_search_and_author_filter(db_session: Session) -> None:
+    psy_1 = create_user(
+        db_session,
+        UserCreate(
+            email="search.psy1@example.com",
+            password="password123",
+            full_name="Психолог Поиск 1",
+            role=UserRole.PSYCHOLOGIST,
+        ),
+    )
+    psy_2 = create_user(
+        db_session,
+        UserCreate(
+            email="search.psy2@example.com",
+            password="password123",
+            full_name="Психолог Поиск 2",
+            role=UserRole.PSYCHOLOGIST,
+        ),
+    )
+
+    t1 = create_test(
+        db_session,
+        actor=psy_1,
+        payload=TestCreate(title="Шкала тревожности Бека", description=None),
+    )
+    t2 = create_test(
+        db_session,
+        actor=psy_1,
+        payload=TestCreate(title="Уровень выгорания 100%", description=None),
+    )
+    t3 = create_test(
+        db_session,
+        actor=psy_2,
+        payload=TestCreate(title="Шкала тревожности детей", description=None),
+    )
+
+    all_titles = {item.title for item in list_tests(db_session)}
+    assert all_titles == {t1.title, t2.title, t3.title}
+
+    anxiety_titles = {item.title for item in list_tests(db_session, q="ТРЕВОЖНОСТ")}
+    assert anxiety_titles == {t1.title, t3.title}
+
+    psy1_anxiety = list_tests(db_session, author_id=psy_1.id, q="тревожности")
+    assert [item.id for item in psy1_anxiety] == [t1.id]
+
+    percent_match = list_tests(db_session, q="100%")
+    assert [item.id for item in percent_match] == [t2.id]
+
+    percent_symbol_match = list_tests(db_session, q="%")
+    assert [item.id for item in percent_symbol_match] == [t2.id]
+
+    no_match = list_tests(db_session, q="несуществующая_подстрока")
+    assert no_match == []
+    
+    whitespace_q = list_tests(db_session, q="   ")
+    assert len(whitespace_q) == 3

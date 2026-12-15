@@ -97,12 +97,22 @@ def _ensure_test_author(test: TestBase, actor_id: int) -> None:
         raise ForbiddenError("Управлять тестом и его вопросами может только автор теста")
 
 
-def list_tests(db: Session, author_id: int | None = None) -> list[TestBase]:
+def list_tests(
+    db: Session,
+    author_id: int | None = None,
+    q: str | None = None,
+) -> list[TestBase]:
     stmt = select(TestBase)
     if author_id is not None:
         stmt = stmt.where(TestBase.author_id == author_id)
     stmt = stmt.order_by(TestBase.id.desc())
-    return list(db.scalars(stmt).all())
+    tests = list(db.scalars(stmt).all())
+
+    if q is not None and q.strip():
+        needle = q.strip().lower()
+        tests = [item for item in tests if needle in item.title.lower()]
+
+    return tests
 
 
 def get_test_detail(db: Session, test_id: int) -> TestBase:
@@ -475,17 +485,6 @@ def get_question_image_bytes(
     _, content_type = detect_image_format_from_key(question.image_key)
     data = storage.get_bytes(question.image_key)
     return data, content_type
-
-
-def detect_image_format_from_key(key: str) -> tuple[str, str]:
-    lower = key.lower()
-    if lower.endswith(".jpg") or lower.endswith(".jpeg"):
-        return "jpg", "image/jpeg"
-    if lower.endswith(".png"):
-        return "png", "image/png"
-    if lower.endswith(".webp"):
-        return "webp", "image/webp"
-    return "bin", "application/octet-stream"
 
 
 def parse_selected_option_ids(raw_json: str | None) -> list[int]:
