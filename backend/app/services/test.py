@@ -4,10 +4,11 @@ import json
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import QuestionType, RecommendationStatus, UserRole
+from app.core.enums import LinkStatus, QuestionType, RecommendationStatus, UserRole
 from app.core.utils import utc_now_naive
 from app.models import (
     AttemptAnswerBase,
+    PsychologistClientLinkBase,
     QuestionBase,
     QuestionOptionBase,
     TestBase,
@@ -32,7 +33,46 @@ from app.services.exceptions import (
     IncompleteTestSubmissionError,
     NotFoundError,
 )
-from app.services.media_storage import question_image_storage
+from app.services.media_storage import (
+    S3MediaStorage,
+    detect_image_format,
+    detect_image_format_from_key,
+)
+
+def _ensure_can_view_question_image(db: Session, test: TestBase, actor: UserBase) -> None:
+    if actor.role == UserRole.PSYCHOLOGIST:
+        _ensure_test_author(test, actor.id)
+        return
+
+    if actor.role == UserRole.CLIENT:
+        has_access = db.scalar(
+            select(TestRecommendationBase.id).where(
+                and_(
+                    TestRecommendationBase.client_id == actor.id,
+                    TestRecommendationBase.test_id == test.id,
+                    TestRecommendationBase.status.in_(
+                        (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
+                    ),
+                )
+            )
+        ) is not None
+
+        if not has_access:
+            has_access = db.scalar(
+                select(PsychologistClientLinkBase.id).where(
+                    and_(
+                        PsychologistClientLinkBase.client_id == actor.id,
+                        PsychologistClientLinkBase.psychologist_id == test.author_id,
+                        PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+                    )
+                )
+            ) is not None
+
+        if not has_access:
+            raise ForbiddenError("Нет доступа к изображению этого теста")
+        return
+
+    raise ForbiddenError("Недостаточно прав для просмотра изображения")
 
 
 def _validate_effective_scale_bounds(scale_min: int | None, scale_max: int | None) -> None:
@@ -119,16 +159,27 @@ def update_test(
     return test
 
 
-def delete_test(db: Session, test_id: int, actor_id: int) -> None:
+def _get_question_or_raise(db: Session, question_id: int) -> QuestionBase:
+    question = db.get(QuestionBase, question_id)
+    if question is None:
+        raise NotFoundError(f"Вопрос с id={question_id} не найден")
+    return question
+
+def delete_test(
+    db: Session,
+    storage: S3MediaStorage,
+    test_id: int,
+    actor_id: int,
+) -> None:
     test = get_test_detail(db, test_id)
     _ensure_test_author(test, actor_id)
 
-    image_urls = [q.image_url for q in test.questions if q.image_url]
+    image_keys = [q.image_key for q in test.questions if q.image_key]
     db.delete(test)
     db.commit()
 
-    for url in image_urls:
-        question_image_storage.delete_by_url(url)
+    for key in image_keys:
+        storage.delete_object(key)
 
 
 def create_question(db: Session, actor_id: int, payload: QuestionCreate) -> QuestionBase:
@@ -153,7 +204,6 @@ def create_question(db: Session, actor_id: int, payload: QuestionCreate) -> Ques
         test_id=test.id,
         question_type=payload.question_type,
         prompt=payload.prompt.strip(),
-        image_url=payload.image_url,
         position=payload.position,
         scale_min=payload.scale_min,
         scale_max=payload.scale_max,
@@ -308,10 +358,7 @@ def update_question(
     actor_id: int,
     payload: QuestionUpdate,
 ) -> QuestionBase:
-    question = db.get(QuestionBase, question_id)
-    if question is None:
-        raise NotFoundError(f"Вопрос с id={question_id} не найден")
-
+    question = _get_question_or_raise(db, question_id)
     test = _get_test_or_raise(db, question.test_id)
     _ensure_test_author(test, actor_id)
 
@@ -320,7 +367,6 @@ def update_question(
     effective_max = updates["scale_max"] if "scale_max" in updates else question.scale_max
     _validate_effective_scale_bounds(effective_min, effective_max)
 
-    old_image_url = question.image_url
     for field_name, value in updates.items():
         if field_name == "prompt" and isinstance(value, str):
             setattr(question, field_name, value.strip())
@@ -329,76 +375,117 @@ def update_question(
 
     db.commit()
     db.refresh(question)
-
-    if "image_url" in updates and old_image_url and old_image_url != question.image_url:
-        question_image_storage.delete_by_url(old_image_url)
-
     return question
 
 
-def delete_question(db: Session, question_id: int, actor_id: int) -> None:
-    question = db.get(QuestionBase, question_id)
-    if question is None:
-        raise NotFoundError(f"Вопрос с id={question_id} не найден")
-
+def delete_question(
+    db: Session,
+    storage: S3MediaStorage,
+    question_id: int,
+    actor_id: int,
+) -> None:
+    question = _get_question_or_raise(db, question_id)
     test = _get_test_or_raise(db, question.test_id)
     _ensure_test_author(test, actor_id)
 
-    old_image_url = question.image_url
+    old_image_key = question.image_key
     db.delete(question)
     db.commit()
 
-    if old_image_url:
-        question_image_storage.delete_by_url(old_image_url)
+    if old_image_key:
+        storage.delete_object(old_image_key)
 
 
 def upload_question_image(
     db: Session,
+    storage: S3MediaStorage,
+    *,
     question_id: int,
-    actor_id: int,
-    file_content: bytes,
+    actor: UserBase,
+    file_bytes: bytes,
+    max_size_bytes: int,
 ) -> QuestionBase:
-    question = db.get(QuestionBase, question_id)
-    if question is None:
-        raise NotFoundError(f"Вопрос с id={question_id} не найден")
-
+    question = _get_question_or_raise(db, question_id)
     test = _get_test_or_raise(db, question.test_id)
-    _ensure_test_author(test, actor_id)
+    _ensure_test_author(test, actor.id)
 
-    _, new_image_url = question_image_storage.save_image(file_content, question_id=question.id)
-    old_image_url = question.image_url
-    question.image_url = new_image_url
+    if not file_bytes:
+        raise DomainValidationError("Загруженный файл пуст")
+    if len(file_bytes) > max_size_bytes:
+        raise DomainValidationError("Размер файла превышает максимально допустимый")
 
+    try:
+        ext, content_type = detect_image_format(file_bytes)
+    except ValueError as exc:
+        raise DomainValidationError(str(exc)) from exc
+
+    old_key = question.image_key
+    stored = storage.upload_image(
+        folder="questions",
+        owner_id=question.id,
+        data=file_bytes,
+        content_type=content_type,
+        ext=ext,
+    )
+
+    question.image_key = stored.key
     db.commit()
     db.refresh(question)
 
-    if old_image_url and old_image_url != new_image_url:
-        question_image_storage.delete_by_url(old_image_url)
+    if old_key and old_key != stored.key:
+        storage.delete_object(old_key)
 
     return question
 
 
 def delete_question_image(
     db: Session,
+    storage: S3MediaStorage,
+    *,
     question_id: int,
-    actor_id: int,
+    actor: UserBase,
 ) -> QuestionBase:
-    question = db.get(QuestionBase, question_id)
-    if question is None:
-        raise NotFoundError(f"Вопрос с id={question_id} не найден")
-
+    question = _get_question_or_raise(db, question_id)
     test = _get_test_or_raise(db, question.test_id)
-    _ensure_test_author(test, actor_id)
+    _ensure_test_author(test, actor.id)
 
-    old_image_url = question.image_url
-    question.image_url = None
+    old_key = question.image_key
+    question.image_key = None
     db.commit()
     db.refresh(question)
 
-    if old_image_url:
-        question_image_storage.delete_by_url(old_image_url)
-
+    storage.delete_object(old_key)
     return question
+
+
+def get_question_image_bytes(
+    db: Session,
+    storage: S3MediaStorage,
+    *,
+    question_id: int,
+    actor: UserBase,
+) -> tuple[bytes, str]:
+    question = _get_question_or_raise(db, question_id)
+    test = _get_test_or_raise(db, question.test_id)
+    _ensure_can_view_question_image(db, test, actor)
+
+    if not question.image_key:
+        raise NotFoundError("Изображение вопроса не найдено")
+
+    _, content_type = detect_image_format_from_key(question.image_key)
+    data = storage.get_bytes(question.image_key)
+    return data, content_type
+
+
+def detect_image_format_from_key(key: str) -> tuple[str, str]:
+    lower = key.lower()
+    if lower.endswith(".jpg") or lower.endswith(".jpeg"):
+        return "jpg", "image/jpeg"
+    if lower.endswith(".png"):
+        return "png", "image/png"
+    if lower.endswith(".webp"):
+        return "webp", "image/webp"
+    return "bin", "application/octet-stream"
 
 
 def parse_selected_option_ids(raw_json: str | None) -> list[int]:

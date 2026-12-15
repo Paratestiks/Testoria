@@ -53,7 +53,7 @@ class QuestionBase(Base):
         )
     )
     prompt: Mapped[str] = mapped_column(Text)
-    image_url: Mapped[str | None] = mapped_column(String(512))
+    image_key: Mapped[str | None] = mapped_column(String(512), nullable=True, default=None)
     position: Mapped[int] = mapped_column(Integer)
     scale_min: Mapped[int | None] = mapped_column(Integer)
     scale_max: Mapped[int | None] = mapped_column(Integer)
