@@ -269,7 +269,14 @@ def test_test_builder_options_interpretations_and_question_image_s3_storage(
         full_name="Конструктор Психолог",
         role=UserRole.PSYCHOLOGIST,
     )
-    _, client_headers = _register_and_login(
+    _, other_psy_headers = _register_and_login(
+        api_client,
+        email="builder.other.psy@example.com",
+        password="password123",
+        full_name="Другой Психолог",
+        role=UserRole.PSYCHOLOGIST,
+    )
+    client_user, client_headers = _register_and_login(
         api_client,
         email="builder.client@example.com",
         password="password123",
@@ -415,6 +422,34 @@ def test_test_builder_options_interpretations_and_question_image_s3_storage(
     assert replaced_upload.status_code == 200
     second_image_key = replaced_upload.json()["image_key"]
     assert second_image_key is not None and second_image_key != first_image_key
+
+    assert api_client.get(f"/api/v1/tests/{test_id}", headers=other_psy_headers).status_code == 200
+    other_psy_img = api_client.get(
+        f"/api/v1/tests/questions/{question_id}/image",
+        headers=other_psy_headers,
+    )
+    assert other_psy_img.status_code == 200
+    assert other_psy_img.content == JPEG_BYTES
+
+    assert api_client.get("/api/v1/tests", headers=client_headers).json() == []
+    assert api_client.get(f"/api/v1/tests/{test_id}", headers=client_headers).status_code == 403
+    denied_media_resp = api_client.get(
+        f"/api/v1/tests/questions/{question_id}/image",
+        headers=client_headers,
+    )
+    assert denied_media_resp.status_code == 403
+
+    rec_resp = api_client.post(
+        "/api/v1/recommendations",
+        headers=psy_headers,
+        json={"client_id": client_user["id"], "test_id": test_id},
+    )
+    assert rec_resp.status_code == 201
+
+    assert [item["id"] for item in api_client.get("/api/v1/tests", headers=client_headers).json()] == [
+        test_id
+    ]
+    assert api_client.get(f"/api/v1/tests/{test_id}", headers=client_headers).status_code == 200
 
     media_resp = api_client.get(
         f"/api/v1/tests/questions/{question_id}/image",
@@ -730,6 +765,7 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
     )
     assert other_psy_report.status_code == 403
 
+
 def test_list_and_search_tests_api(api_client: TestClient) -> None:
     _, psy1_headers = _register_and_login(
         api_client,
@@ -744,6 +780,14 @@ def test_list_and_search_tests_api(api_client: TestClient) -> None:
         password="password123",
         full_name="Психолог Фильтр 2",
         role=UserRole.PSYCHOLOGIST,
+    )
+    client_user, client_headers = _register_and_login(
+        api_client,
+        email="filter.client@example.com",
+        password="password123",
+        full_name="Клиент Фильтр",
+        role=UserRole.CLIENT,
+        invite_token=psy2_headers and api_client.post("/api/v1/links/referral", headers=psy2_headers).json()["referral_token"],
     )
 
     r1 = api_client.post(
@@ -764,6 +808,19 @@ def test_list_and_search_tests_api(api_client: TestClient) -> None:
     assert r1.status_code == 201
     assert r2.status_code == 201
     assert r3.status_code == 201
+
+    assert api_client.get("/api/v1/tests", headers=client_headers).json() == []
+    assert api_client.get(f"/api/v1/tests/{r2.json()['id']}", headers=client_headers).status_code == 403
+
+    rec = api_client.post(
+        "/api/v1/recommendations",
+        headers=psy2_headers,
+        json={"client_id": client_user["id"], "test_id": r2.json()["id"]},
+    )
+    assert rec.status_code == 201
+    assert [item["title"] for item in api_client.get("/api/v1/tests", headers=client_headers).json()] == [
+        "Диагностика сна"
+    ]
 
     search_resp = api_client.get(
         "/api/v1/tests",
