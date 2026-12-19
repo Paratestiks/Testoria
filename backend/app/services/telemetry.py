@@ -61,34 +61,32 @@ def _get_question_or_raise(db: Session, question_id: int) -> QuestionBase:
 
 
 def _ensure_test_editable_for_client(db: Session, client_id: int, test_id: int) -> None:
-    has_pending = (
-        db.scalar(
-            select(TestRecommendationBase.id).where(
-                and_(
-                    TestRecommendationBase.client_id == client_id,
-                    TestRecommendationBase.test_id == test_id,
-                    TestRecommendationBase.status == RecommendationStatus.PENDING,
-                )
+    recommendation_status = db.scalar(
+        select(TestRecommendationBase.status)
+        .join(
+            PsychologistClientLinkBase,
+            and_(
+                PsychologistClientLinkBase.psychologist_id == TestRecommendationBase.psychologist_id,
+                PsychologistClientLinkBase.client_id == TestRecommendationBase.client_id,
+                PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+            ),
+        )
+        .where(
+            and_(
+                TestRecommendationBase.client_id == client_id,
+                TestRecommendationBase.test_id == test_id,
+                TestRecommendationBase.status.in_(
+                    (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
+                ),
             )
         )
-        is not None
+        .order_by(TestRecommendationBase.id.desc())
+        .limit(1)
     )
-    if has_pending:
-        return
 
-    has_completed = (
-        db.scalar(
-            select(TestRecommendationBase.id).where(
-                and_(
-                    TestRecommendationBase.client_id == client_id,
-                    TestRecommendationBase.test_id == test_id,
-                    TestRecommendationBase.status == RecommendationStatus.COMPLETED,
-                )
-            )
-        )
-        is not None
-    )
-    if has_completed:
+    if recommendation_status is None:
+        raise ForbiddenError("Тест не рекомендован клиенту или нет активной связи с психологом")
+    if recommendation_status == RecommendationStatus.COMPLETED:
         raise DomainValidationError("Тест уже завершён, изменение ответов и телеметрии запрещено")
 
 
@@ -263,7 +261,7 @@ def build_client_test_report(
     get_user_by_id(db, client_id)
     _ensure_active_link(db, psychologist_id=actor.id, client_id=client_id)
 
-    test = get_test_detail(db, test_id)
+    test = get_test_detail(db, test_id, actor=actor)
     answers = list(
         db.scalars(
             select(AttemptAnswerBase)
@@ -334,7 +332,7 @@ def get_my_test_answers(
     test_id: int,
 ) -> MyTestAnswersRead:
     _ensure_client(actor)
-    test = get_test_detail(db, test_id)
+    test = get_test_detail(db, test_id, actor=actor)
 
     answers = list(
         db.scalars(
