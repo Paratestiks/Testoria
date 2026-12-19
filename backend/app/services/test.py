@@ -39,36 +39,52 @@ from app.services.media_storage import (
     detect_image_format_from_key,
 )
 
-def _ensure_can_view_question_image(db: Session, test: TestBase, actor: UserBase) -> None:
-    if actor.role == UserRole.PSYCHOLOGIST:
-        _ensure_test_author(test, actor.id)
-        return
-
-    if actor.role == UserRole.CLIENT:
-        has_access = db.scalar(
-            select(TestRecommendationBase.id).where(
+def _has_recommended_test_access(db: Session, test: TestBase, client_id: int) -> bool:
+    has_recommendation_with_link = (
+        db.scalar(
+            select(TestRecommendationBase.id)
+            .join(
+                PsychologistClientLinkBase,
                 and_(
-                    TestRecommendationBase.client_id == actor.id,
+                    PsychologistClientLinkBase.psychologist_id == TestRecommendationBase.psychologist_id,
+                    PsychologistClientLinkBase.client_id == TestRecommendationBase.client_id,
+                    PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+                ),
+            )
+            .where(
+                and_(
+                    TestRecommendationBase.client_id == client_id,
                     TestRecommendationBase.test_id == test.id,
                     TestRecommendationBase.status.in_(
                         (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
                     ),
                 )
             )
-        ) is not None
+            .limit(1)
+        )
+        is not None
+    )
+    return has_recommendation_with_link
 
-        if not has_access:
-            has_access = db.scalar(
-                select(PsychologistClientLinkBase.id).where(
-                    and_(
-                        PsychologistClientLinkBase.client_id == actor.id,
-                        PsychologistClientLinkBase.psychologist_id == test.author_id,
-                        PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
-                    )
-                )
-            ) is not None
 
-        if not has_access:
+def ensure_can_view_test(db: Session, test: TestBase, actor: UserBase) -> None:
+    if actor.role == UserRole.PSYCHOLOGIST:
+        return
+
+    if actor.role == UserRole.CLIENT:
+        if not _has_recommended_test_access(db, test=test, client_id=actor.id):
+            raise ForbiddenError("Нет доступа к этому тесту")
+        return
+
+    raise ForbiddenError("Недостаточно прав для просмотра теста")
+
+
+def _ensure_can_view_question_image(db: Session, test: TestBase, actor: UserBase) -> None:
+    if actor.role == UserRole.PSYCHOLOGIST:
+        return
+
+    if actor.role == UserRole.CLIENT:
+        if not _has_recommended_test_access(db, test=test, client_id=actor.id):
             raise ForbiddenError("Нет доступа к изображению этого теста")
         return
 
@@ -101,8 +117,32 @@ def list_tests(
     db: Session,
     author_id: int | None = None,
     q: str | None = None,
+    actor: UserBase | None = None,
 ) -> list[TestBase]:
     stmt = select(TestBase)
+
+    if actor is not None and actor.role == UserRole.CLIENT:
+        recommended_test_ids = (
+            select(TestRecommendationBase.test_id)
+            .join(
+                PsychologistClientLinkBase,
+                and_(
+                    PsychologistClientLinkBase.psychologist_id == TestRecommendationBase.psychologist_id,
+                    PsychologistClientLinkBase.client_id == TestRecommendationBase.client_id,
+                    PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+                ),
+            )
+            .where(
+                and_(
+                    TestRecommendationBase.client_id == actor.id,
+                    TestRecommendationBase.status.in_(
+                        (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
+                    ),
+                )
+            )
+        )
+        stmt = stmt.where(TestBase.id.in_(recommended_test_ids))
+
     if author_id is not None:
         stmt = stmt.where(TestBase.author_id == author_id)
     stmt = stmt.order_by(TestBase.id.desc())
@@ -115,7 +155,7 @@ def list_tests(
     return tests
 
 
-def get_test_detail(db: Session, test_id: int) -> TestBase:
+def get_test_detail(db: Session, test_id: int, actor: UserBase | None = None) -> TestBase:
     stmt = (
         select(TestBase)
         .options(
@@ -127,6 +167,9 @@ def get_test_detail(db: Session, test_id: int) -> TestBase:
     test = db.scalar(stmt)
     if test is None:
         raise NotFoundError(f"Тест с id={test_id} не найден")
+
+    if actor is not None:
+        ensure_can_view_test(db, test=test, actor=actor)
 
     test.questions.sort(key=lambda item: (item.position, item.id))
     for question in test.questions:
