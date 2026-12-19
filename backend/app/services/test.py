@@ -39,40 +39,48 @@ from app.services.media_storage import (
     detect_image_format_from_key,
 )
 
-def _has_recommended_test_access(db: Session, test: TestBase, client_id: int) -> bool:
-    has_recommendation_with_link = (
-        db.scalar(
-            select(TestRecommendationBase.id)
-            .join(
-                PsychologistClientLinkBase,
-                and_(
-                    PsychologistClientLinkBase.psychologist_id == TestRecommendationBase.psychologist_id,
-                    PsychologistClientLinkBase.client_id == TestRecommendationBase.client_id,
-                    PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+def _recommended_test_ids_subquery(client_id: int):
+    return (
+        select(TestRecommendationBase.test_id)
+        .join(
+            PsychologistClientLinkBase,
+            and_(
+                PsychologistClientLinkBase.psychologist_id == TestRecommendationBase.psychologist_id,
+                PsychologistClientLinkBase.client_id == TestRecommendationBase.client_id,
+                PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+            ),
+        )
+        .where(
+            and_(
+                TestRecommendationBase.client_id == client_id,
+                TestRecommendationBase.status.in_(
+                    (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
                 ),
             )
-            .where(
-                and_(
-                    TestRecommendationBase.client_id == client_id,
-                    TestRecommendationBase.test_id == test.id,
-                    TestRecommendationBase.status.in_(
-                        (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
-                    ),
-                )
-            )
-            .limit(1)
         )
-        is not None
     )
-    return has_recommendation_with_link
 
 
-def ensure_can_view_test(db: Session, test: TestBase, actor: UserBase) -> None:
+def _has_recommended_test_access(db: Session, test_id: int, client_id: int) -> bool:
+    stmt = (
+        select(TestBase.id)
+        .where(
+            and_(
+                TestBase.id == test_id,
+                TestBase.id.in_(_recommended_test_ids_subquery(client_id)),
+            )
+        )
+        .limit(1)
+    )
+    return db.scalar(stmt) is not None
+
+
+def _ensure_can_view_test(db: Session, test: TestBase, actor: UserBase) -> None:
     if actor.role == UserRole.PSYCHOLOGIST:
         return
 
     if actor.role == UserRole.CLIENT:
-        if not _has_recommended_test_access(db, test=test, client_id=actor.id):
+        if not _has_recommended_test_access(db, test_id=test.id, client_id=actor.id):
             raise ForbiddenError("Нет доступа к этому тесту")
         return
 
@@ -84,7 +92,7 @@ def _ensure_can_view_question_image(db: Session, test: TestBase, actor: UserBase
         return
 
     if actor.role == UserRole.CLIENT:
-        if not _has_recommended_test_access(db, test=test, client_id=actor.id):
+        if not _has_recommended_test_access(db, test_id=test.id, client_id=actor.id):
             raise ForbiddenError("Нет доступа к изображению этого теста")
         return
 
@@ -115,33 +123,15 @@ def _ensure_test_author(test: TestBase, actor_id: int) -> None:
 
 def list_tests(
     db: Session,
+    *,
+    actor: UserBase,
     author_id: int | None = None,
     q: str | None = None,
-    actor: UserBase | None = None,
 ) -> list[TestBase]:
     stmt = select(TestBase)
 
-    if actor is not None and actor.role == UserRole.CLIENT:
-        recommended_test_ids = (
-            select(TestRecommendationBase.test_id)
-            .join(
-                PsychologistClientLinkBase,
-                and_(
-                    PsychologistClientLinkBase.psychologist_id == TestRecommendationBase.psychologist_id,
-                    PsychologistClientLinkBase.client_id == TestRecommendationBase.client_id,
-                    PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
-                ),
-            )
-            .where(
-                and_(
-                    TestRecommendationBase.client_id == actor.id,
-                    TestRecommendationBase.status.in_(
-                        (RecommendationStatus.PENDING, RecommendationStatus.COMPLETED)
-                    ),
-                )
-            )
-        )
-        stmt = stmt.where(TestBase.id.in_(recommended_test_ids))
+    if actor.role == UserRole.CLIENT:
+        stmt = stmt.where(TestBase.id.in_(_recommended_test_ids_subquery(actor.id)))
 
     if author_id is not None:
         stmt = stmt.where(TestBase.author_id == author_id)
@@ -155,7 +145,7 @@ def list_tests(
     return tests
 
 
-def get_test_detail(db: Session, test_id: int, actor: UserBase | None = None) -> TestBase:
+def _get_test_detail_raw(db: Session, test_id: int) -> TestBase:
     stmt = (
         select(TestBase)
         .options(
@@ -168,13 +158,16 @@ def get_test_detail(db: Session, test_id: int, actor: UserBase | None = None) ->
     if test is None:
         raise NotFoundError(f"Тест с id={test_id} не найден")
 
-    if actor is not None:
-        ensure_can_view_test(db, test=test, actor=actor)
-
     test.questions.sort(key=lambda item: (item.position, item.id))
     for question in test.questions:
         question.options.sort(key=lambda opt: (opt.position, opt.id))
     test.interpretations.sort(key=lambda interp: (interp.min_score, interp.id))
+    return test
+
+
+def get_test_detail(db: Session, test_id: int, actor: UserBase) -> TestBase:
+    test = _get_test_detail_raw(db, test_id)
+    _ensure_can_view_test(db, test=test, actor=actor)
     return test
 
 
@@ -224,7 +217,7 @@ def delete_test(
     test_id: int,
     actor_id: int,
 ) -> None:
-    test = get_test_detail(db, test_id)
+    test = _get_test_detail_raw(db, test_id)
     _ensure_test_author(test, actor_id)
 
     image_keys = [q.image_key for q in test.questions if q.image_key]
@@ -618,7 +611,8 @@ def submit_test_answers(
     if actor.role != UserRole.CLIENT:
         raise ForbiddenError("Проходить и отправлять тест может только клиент")
 
-    test = get_test_detail(db, test_id)
+    test = _get_test_detail_raw(db, test_id)
+    _ensure_can_view_test(db, test=test, actor=actor)
     if not test.questions:
         raise DomainValidationError("В тесте отсутствуют вопросы")
 

@@ -71,9 +71,9 @@ def get_tests(
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     author_id: Annotated[int | None, Query(gt=0)] = None,
-    q: Annotated[str | None, Query(min_length=1, max_length=255, description="Поиск по названию теста")] = None,
+    q: Annotated[str | None, Query(max_length=255, description="Поиск по названию теста")] = None,
 ) -> list[TestBase]:
-    return list_tests(db=db, author_id=author_id, q=q, actor=current_user)
+    return list_tests(db=db, actor=current_user, author_id=author_id, q=q)
 
 
 @router.get(

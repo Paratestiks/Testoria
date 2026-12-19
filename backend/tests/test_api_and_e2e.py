@@ -439,6 +439,29 @@ def test_test_builder_options_interpretations_and_question_image_s3_storage(
     )
     assert denied_media_resp.status_code == 403
 
+    denied_draft_resp = api_client.put(
+        "/api/v1/telemetry/answers",
+        headers=client_headers,
+        json={"question_id": question_id, "scale_value": 5, "time_spent_sec": 3},
+    )
+    assert denied_draft_resp.status_code == 403
+
+    denied_submit_resp = api_client.post(
+        f"/api/v1/tests/{test_id}/submit",
+        headers=client_headers,
+        json={
+            "answers": [
+                {"question_id": question_id, "scale_value": 5, "time_spent_sec": 3},
+                {
+                    "question_id": choice_q_id,
+                    "selected_option_ids_json": "[1]",
+                    "time_spent_sec": 2,
+                },
+            ]
+        },
+    )
+    assert denied_submit_resp.status_code == 403
+
     rec_resp = api_client.post(
         "/api/v1/recommendations",
         headers=psy_headers,
@@ -781,13 +804,17 @@ def test_list_and_search_tests_api(api_client: TestClient) -> None:
         full_name="Психолог Фильтр 2",
         role=UserRole.PSYCHOLOGIST,
     )
+    ref2_resp = api_client.post("/api/v1/links/referral", headers=psy2_headers)
+    assert ref2_resp.status_code == 201
+    token2 = ref2_resp.json()["referral_token"]
+
     client_user, client_headers = _register_and_login(
         api_client,
         email="filter.client@example.com",
         password="password123",
         full_name="Клиент Фильтр",
         role=UserRole.CLIENT,
-        invite_token=psy2_headers and api_client.post("/api/v1/links/referral", headers=psy2_headers).json()["referral_token"],
+        invite_token=token2,
     )
 
     r1 = api_client.post(
@@ -811,6 +838,10 @@ def test_list_and_search_tests_api(api_client: TestClient) -> None:
 
     assert api_client.get("/api/v1/tests", headers=client_headers).json() == []
     assert api_client.get(f"/api/v1/tests/{r2.json()['id']}", headers=client_headers).status_code == 403
+
+    empty_q_resp = api_client.get("/api/v1/tests", headers=psy1_headers, params={"q": ""})
+    assert empty_q_resp.status_code == 200
+    assert len(empty_q_resp.json()) == 3
 
     rec = api_client.post(
         "/api/v1/recommendations",
