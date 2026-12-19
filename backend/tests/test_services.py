@@ -71,6 +71,7 @@ from app.services.test import (
     delete_question_image,
     delete_test,
     get_question_image_bytes,
+    get_test_detail,
     list_tests,
     submit_test_answers,
     update_question,
@@ -346,11 +347,6 @@ def test_s3_media_storage_and_question_avatar_lifecycle(
         actor=psy,
         payload=TestCreate(title="Тест с S3 картинками", description=None),
     )
-    create_recommendation(
-        db_session,
-        actor=psy,
-        payload=TestRecommendationCreate(client_id=linked_client.id, test_id=test_obj.id),
-    )
     q1 = create_question(
         db_session,
         actor_id=psy.id,
@@ -415,6 +411,35 @@ def test_s3_media_storage_and_question_avatar_lifecycle(
     assert second_q_key is not None and second_q_key != first_q_key
     assert ("testoria-media", first_q_key) not in s3_client.objects
     assert ("testoria-media", second_q_key) in s3_client.objects
+
+    other_img_bytes, other_img_mime = get_question_image_bytes(
+        db_session,
+        storage,
+        question_id=q1.id,
+        actor=other_psy,
+    )
+    assert other_img_bytes == JPEG_BYTES
+    assert other_img_mime == "image/jpeg"
+
+    assert list_tests(db_session, actor=linked_client) == []
+    with pytest.raises(ForbiddenError):
+        get_test_detail(db_session, test_obj.id, actor=linked_client)
+    with pytest.raises(ForbiddenError):
+        get_question_image_bytes(
+            db_session,
+            storage,
+            question_id=q1.id,
+            actor=linked_client,
+        )
+
+    create_recommendation(
+        db_session,
+        actor=psy,
+        payload=TestRecommendationCreate(client_id=linked_client.id, test_id=test_obj.id),
+    )
+
+    assert [item.id for item in list_tests(db_session, actor=linked_client)] == [test_obj.id]
+    assert get_test_detail(db_session, test_obj.id, actor=linked_client).id == test_obj.id
 
     img_bytes, img_mime = get_question_image_bytes(
         db_session,
@@ -803,6 +828,7 @@ def test_disconnect_link_and_batch_telemetry_events(db_session: Session) -> None
     assert disconnected.status == LinkStatus.DISCONNECTED
     assert disconnected.disconnected_at is not None
 
+
 def test_list_tests_search_and_author_filter(db_session: Session) -> None:
     psy_1 = create_user(
         db_session,
@@ -820,6 +846,16 @@ def test_list_tests_search_and_author_filter(db_session: Session) -> None:
             password="password123",
             full_name="Психолог Поиск 2",
             role=UserRole.PSYCHOLOGIST,
+        ),
+    )
+    client_user = create_user(
+        db_session,
+        UserCreate(
+            email="search.client@example.com",
+            password="password123",
+            full_name="Клиент Поиск",
+            role=UserRole.CLIENT,
+            invite_token=psy_2.referral_token,
         ),
     )
 
@@ -842,6 +878,15 @@ def test_list_tests_search_and_author_filter(db_session: Session) -> None:
     all_titles = {item.title for item in list_tests(db_session)}
     assert all_titles == {t1.title, t2.title, t3.title}
 
+    assert list_tests(db_session, actor=client_user) == []
+
+    create_recommendation(
+        db_session,
+        actor=psy_2,
+        payload=TestRecommendationCreate(client_id=client_user.id, test_id=t3.id),
+    )
+    assert [item.id for item in list_tests(db_session, actor=client_user)] == [t3.id]
+
     anxiety_titles = {item.title for item in list_tests(db_session, q="ТРЕВОЖНОСТ")}
     assert anxiety_titles == {t1.title, t3.title}
 
@@ -856,6 +901,6 @@ def test_list_tests_search_and_author_filter(db_session: Session) -> None:
 
     no_match = list_tests(db_session, q="несуществующая_подстрока")
     assert no_match == []
-    
+
     whitespace_q = list_tests(db_session, q="   ")
     assert len(whitespace_q) == 3
