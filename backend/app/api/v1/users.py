@@ -14,7 +14,7 @@ from app.services.user import (
     create_user,
     delete_user_avatar,
     get_user_avatar_bytes,
-    get_user_by_id,
+    get_user_profile,
     update_user,
     upsert_user_avatar,
 )
@@ -56,9 +56,7 @@ def read_user(
     current_user: Annotated[UserBase, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> UserBase:
-    if current_user.id != user_id:
-        raise ForbiddenError("Можно просматривать только собственный профиль")
-    return get_user_by_id(db, user_id)
+    return get_user_profile(db, target_user_id=user_id, actor=current_user)
 
 
 @router.patch(
