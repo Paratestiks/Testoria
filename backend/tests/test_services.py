@@ -71,6 +71,7 @@ from app.services.test import (
     delete_question_image,
     delete_test,
     get_question_image_bytes,
+    get_test_detail,
     list_tests,
     submit_test_answers,
     update_question,
@@ -359,6 +360,40 @@ def test_disconnect_link_and_batch_telemetry_events(db_session: Session) -> None
     )
     assert len(batch_events) == 2
 
+    link = db_session.scalar(
+        select(PsychologistClientLinkBase).where(
+            PsychologistClientLinkBase.psychologist_id == psy.id,
+            PsychologistClientLinkBase.client_id == linked_client.id,
+        )
+    )
+    assert link is not None
+    update_client_link_status(
+        db_session,
+        link_id=link.id,
+        actor_id=psy.id,
+        payload=PsychologistClientLinkUpdate(status=LinkStatus.DISCONNECTED),
+    )
+    with pytest.raises(ForbiddenError):
+        upsert_attempt_answer(
+            db_session,
+            actor=linked_client,
+            payload=AttemptAnswerUpsert(question_id=q1.id, text_value="после отвязки"),
+        )
+    with pytest.raises(ForbiddenError):
+        get_user_avatar_bytes(
+            db_session,
+            storage,
+            target_user_id=psy.id,
+            actor=linked_client,
+        )
+
+    update_client_link_status(
+        db_session,
+        link_id=link.id,
+        actor_id=psy.id,
+        payload=PsychologistClientLinkUpdate(status=LinkStatus.ACTIVE),
+    )
+
     with pytest.raises(ForbiddenError):
         build_client_test_report(
             db_session,
@@ -614,6 +649,11 @@ def test_disconnect_link_and_batch_telemetry_events(db_session: Session) -> None
             position=1,
         ),
     )
+    create_recommendation(
+        db_session,
+        actor=psy,
+        payload=TestRecommendationCreate(client_id=client.id, test_id=test_obj.id),
+    )
 
     single_event = record_text_input_event(
         db_session,
@@ -673,6 +713,7 @@ def test_disconnect_link_and_batch_telemetry_events(db_session: Session) -> None
     assert disconnected.status == LinkStatus.DISCONNECTED
     assert disconnected.disconnected_at is not None
 
+
 def test_list_tests_search_and_author_filter(db_session: Session) -> None:
     psy_1 = create_user(
         db_session,
@@ -692,6 +733,16 @@ def test_list_tests_search_and_author_filter(db_session: Session) -> None:
             role=UserRole.PSYCHOLOGIST,
         ),
     )
+    client_user = create_user(
+        db_session,
+        UserCreate(
+            email="search.client@example.com",
+            password="password123",
+            full_name="Клиент Поиск",
+            role=UserRole.CLIENT,
+            invite_token=psy_2.referral_token,
+        ),
+    )
 
     t1 = create_test(
         db_session,
@@ -709,23 +760,32 @@ def test_list_tests_search_and_author_filter(db_session: Session) -> None:
         payload=TestCreate(title="Шкала тревожности детей", description=None),
     )
 
-    all_titles = {item.title for item in list_tests(db_session)}
+    all_titles = {item.title for item in list_tests(db_session, actor=psy_1)}
     assert all_titles == {t1.title, t2.title, t3.title}
 
-    anxiety_titles = {item.title for item in list_tests(db_session, q="ТРЕВОЖНОСТ")}
+    assert list_tests(db_session, actor=client_user) == []
+
+    create_recommendation(
+        db_session,
+        actor=psy_2,
+        payload=TestRecommendationCreate(client_id=client_user.id, test_id=t3.id),
+    )
+    assert [item.id for item in list_tests(db_session, actor=client_user)] == [t3.id]
+
+    anxiety_titles = {item.title for item in list_tests(db_session, actor=psy_1, q="ТРЕВОЖНОСТ")}
     assert anxiety_titles == {t1.title, t3.title}
 
-    psy1_anxiety = list_tests(db_session, author_id=psy_1.id, q="тревожности")
+    psy1_anxiety = list_tests(db_session, actor=psy_1, author_id=psy_1.id, q="тревожности")
     assert [item.id for item in psy1_anxiety] == [t1.id]
 
-    percent_match = list_tests(db_session, q="100%")
+    percent_match = list_tests(db_session, actor=psy_1, q="100%")
     assert [item.id for item in percent_match] == [t2.id]
 
-    percent_symbol_match = list_tests(db_session, q="%")
+    percent_symbol_match = list_tests(db_session, actor=psy_1, q="%")
     assert [item.id for item in percent_symbol_match] == [t2.id]
 
-    no_match = list_tests(db_session, q="несуществующая_подстрока")
+    no_match = list_tests(db_session, actor=psy_1, q="несуществующая_подстрока")
     assert no_match == []
-    
-    whitespace_q = list_tests(db_session, q="   ")
+
+    whitespace_q = list_tests(db_session, actor=psy_1, q="   ")
     assert len(whitespace_q) == 3
