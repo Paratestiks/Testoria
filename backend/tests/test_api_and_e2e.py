@@ -537,6 +537,19 @@ def test_end_to_end_journey_notes_submit_guard_scoring_and_telemetry(
         role=UserRole.CLIENT,
         invite_token=psy["referral_token"],
     )
+    
+    client_profile_for_psy = api_client.get(
+        f"/api/v1/users/{client_user['id']}",
+        headers=psy_headers,
+    )
+    assert client_profile_for_psy.status_code == 200
+    assert client_profile_for_psy.json()["full_name"] == "Клиент Алексей"
+
+    client_profile_for_other_psy = api_client.get(
+        f"/api/v1/users/{client_user['id']}",
+        headers=other_psy_headers,
+    )
+    assert client_profile_for_other_psy.status_code == 403
 
     note_resp = api_client.post(
         "/api/v1/notes",

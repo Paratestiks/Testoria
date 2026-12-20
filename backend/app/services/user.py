@@ -16,9 +16,8 @@ from app.services.exceptions import (
 from app.services.media_storage import (
     S3MediaStorage,
     detect_image_format,
-    detect_image_format_from_key,
+    detect_image_format_from_key
 )
-from app.services.test import detect_image_format_from_key
 
 
 def _generate_referral_token(db: Session) -> str:
@@ -50,11 +49,50 @@ def _link_client_by_invite_token(db: Session, client: UserBase, invite_token: st
     db.add(link)
 
 
+def _has_active_link(db: Session, *, user_a_id: int, user_b_id: int) -> bool:
+    return (
+        db.scalar(
+            select(PsychologistClientLinkBase.id).where(
+                and_(
+                    PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
+                    or_(
+                        and_(
+                            PsychologistClientLinkBase.psychologist_id == user_a_id,
+                            PsychologistClientLinkBase.client_id == user_b_id,
+                        ),
+                        and_(
+                            PsychologistClientLinkBase.psychologist_id == user_b_id,
+                            PsychologistClientLinkBase.client_id == user_a_id,
+                        ),
+                    ),
+                )
+            )
+        )
+        is not None
+    )
+
+
 def get_user_by_id(db: Session, user_id: int) -> UserBase:
     user = db.get(UserBase, user_id)
     if user is None:
         raise NotFoundError(f"Пользователь с id={user_id} не найден")
     return user
+
+
+def get_user_profile(
+    db: Session,
+    *,
+    target_user_id: int,
+    actor: UserBase,
+) -> UserBase:
+    target_user = get_user_by_id(db, target_user_id)
+    if actor.id != target_user.id and not _has_active_link(
+        db,
+        user_a_id=actor.id,
+        user_b_id=target_user.id,
+    ):
+        raise ForbiddenError("Можно просматривать только собственный профиль или профиль связанного пользователя")
+    return target_user
 
 
 def create_user(db: Session, payload: UserCreate) -> UserBase:
@@ -168,29 +206,12 @@ def get_user_avatar_bytes(
 ) -> tuple[bytes, str]:
     target_user = get_user_by_id(db, target_user_id)
 
-    if actor.id != target_user.id:
-        has_active_link = (
-            db.scalar(
-                select(PsychologistClientLinkBase.id).where(
-                    and_(
-                        PsychologistClientLinkBase.status == LinkStatus.ACTIVE,
-                        or_(
-                            and_(
-                                PsychologistClientLinkBase.psychologist_id == actor.id,
-                                PsychologistClientLinkBase.client_id == target_user.id,
-                            ),
-                            and_(
-                                PsychologistClientLinkBase.psychologist_id == target_user.id,
-                                PsychologistClientLinkBase.client_id == actor.id,
-                            ),
-                        ),
-                    )
-                )
-            )
-            is not None
-        )
-        if not has_active_link:
-            raise ForbiddenError("Нет доступа к аватару этого пользователя")
+    if actor.id != target_user.id and not _has_active_link(
+        db,
+        user_a_id=actor.id,
+        user_b_id=target_user.id,
+    ):
+        raise ForbiddenError("Нет доступа к аватару этого пользователя")
 
     if not target_user.avatar_key:
         raise NotFoundError("Аватар пользователя не найден")
