@@ -1,59 +1,378 @@
+
+.page {
+  width: 100%;
+  min-width: 0;
+}
+
 .pageHeader {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 32px;
+  margin-bottom: 28px;
 }
 
 .title {
   font-size: 36px;
+  line-height: 1.2;
+  margin: 0;
+  font-family: var(--font-heading);
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 24px;
+  align-items: stretch;
 }
 
 .testCard {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   height: 100%;
+  padding: 26px;
 }
 
-.cardHeader {
+.cardTop {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.testNumber {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 
 .questions {
-  font-size: 14px;
   color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.testContent {
+  flex: 1;
+  min-width: 0;
 }
 
 .cardTitle {
-  font-size: 22px;
-  margin-bottom: 12px;
+  margin: 0 0 12px;
+  font-size: 21px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
   font-family: var(--font-heading);
 }
 
 .cardDesc {
-  font-size: 14px;
+  margin: 0 0 20px;
   color: var(--text-muted);
-  line-height: 1.5;
-  margin-bottom: 24px;
-  flex-grow: 1; /* Прижимает кнопки к низу */
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
-.actions {
+.previewBtn {
+  width: 100%;
+  justify-content: center;
+  padding: 12px 16px;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.preview {
+  margin-top: 18px;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--bg-secondary, #f7f7f8);
+  border: 1px solid var(--border-color);
+}
+
+.previewHeader {
   display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.previewTitle {
+  margin: 0;
+  font-size: 17px;
+  font-family: var(--font-heading);
+}
+
+.previewCount {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.questionList {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.questionItem {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border-color);
+  min-width: 0;
+}
+
+.questionTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.questionNumber {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.questionType {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.questionPrompt {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.previewImageWrapper {
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.previewImage {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.previewOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.previewOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  color: var(--text-main);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.optionMarker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  background: var(--bg-secondary, #f2f2f2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.previewScale {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 18px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.scaleLine {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-secondary, #f2f2f2);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.freeTextPreview {
+  margin-top: 14px;
+  padding: 13px;
+  border: 1px dashed var(--border-color);
+  border-radius: 9px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.noQuestions {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.assignBlock {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-color);
+}
+
+.selectLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.clientSelect {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background-color: #fff;
+  color: var(--text-main);
+  font-family: var(--font-body);
+  font-size: 14px;
+  outline: none;
+  cursor: pointer;
+}
+
+.clientSelect:focus {
+  border-color: var(--text-main);
+}
+
+.clientSelect:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .actionBtn {
-  flex: 1; /* Кнопки растягиваются поровну */
-  padding: 10px 16px;
+  width: 100%;
+  justify-content: center;
+  padding: 12px 16px;
   font-size: 14px;
 }
+
+.actionBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.messageError,
+.messageSuccess {
+  padding: 14px 18px;
+  margin-bottom: 20px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.messageError {
+  color: #a93226;
+  background: #fcebea;
+}
+
+.messageSuccess {
+  color: #247a45;
+  background: #eaf6ee;
+}
+
+.noClients {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.emptyCard {
+  padding: 32px;
+}
+
+.emptyTitle {
+  margin: 0 0 10px;
+  font-size: 20px;
+  font-family: var(--font-heading);
+}
+
+.emptyText {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.loading {
+  padding: 32px 0;
+  color: var(--text-muted);
+  font-size: 16px;
+}
+
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .pageHeader {
+    margin-bottom: 22px;
+  }
+
+  .title {
+    font-size: 29px;
+  }
+
+  .testCard {
+    padding: 20px;
+  }
+
+  .cardTitle {
+    font-size: 19px;
+  }
+
+  .preview {
+    padding: 14px;
+  }
+
+  .questionItem {
+    padding: 13px;
+  }
+
+  .emptyCard {
+    padding: 22px;
+  }
+}
+

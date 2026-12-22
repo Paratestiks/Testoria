@@ -1,139 +1,112 @@
-import { useState, useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
+import api from '../../api/axios';
 import styles from './TelemetryPlayer.module.css';
 
-// Фейковые события из вашего документа (TextInputEventBase)
-const MOCK_EVENTS = [
-  { id: 1, t_ms: 0, event_type: 'focus', pos: 0, value: '', count: 0 },
-  { id: 2, t_ms: 2000, event_type: 'insert', pos: 0, value: 'П', count: 1 },
-  { id: 3, t_ms: 2500, event_type: 'insert', pos: 1, value: 'р', count: 1 },
-  { id: 4, t_ms: 3000, event_type: 'insert', pos: 2, value: 'о', count: 1 },
-  { id: 5, t_ms: 3500, event_type: 'insert', pos: 3, value: 'г', count: 1 },
-  { id: 6, t_ms: 4000, event_type: 'insert', pos: 4, value: 'у', count: 1 },
-  { id: 7, t_ms: 4500, event_type: 'insert', pos: 5, value: 'л', count: 1 },
-  { id: 8, t_ms: 5000, event_type: 'insert', pos: 6, value: 'к', count: 1 },
-  { id: 9, t_ms: 5500, event_type: 'insert', pos: 7, value: 'и', count: 1 },
-  { id: 10, t_ms: 8000, event_type: 'blur', pos: 8, value: '', count: 0 },
-  // Клиент подумал, вернулся и стер всё
-  { id: 11, t_ms: 12000, event_type: 'focus', pos: 8, value: '', count: 0 },
-  { id: 12, t_ms: 12500, event_type: 'delete', pos: 0, value: '', count: 8 }, 
-  // Написал заново
-  { id: 13, t_ms: 14000, event_type: 'insert', pos: 0, value: 'Гулять', count: 6 },
-  { id: 14, t_ms: 16000, event_type: 'blur', pos: 6, value: '', count: 0 }
-];
+const applyEvent = (text, event) => {
+  if (event.event_type === 'insert')
+    return text.slice(0, event.pos) + (event.value || '') + text.slice(event.pos);
 
-export const TelemetryPlayer = () => {
-  const [currentText, setCurrentText] = useState('');
-  const [isPlaying, setIsPlaying] = useState(false);
+  if (event.event_type === 'delete')
+    return text.slice(0, event.pos) + text.slice(event.pos + event.count);
+
+  if (event.event_type === 'replace')
+    return text.slice(0, event.pos) + (event.value || '') + text.slice(event.pos + event.count);
+
+  return text;
+};
+
+export const TelemetryPlayer = ({ questionId, clientId }) => {
+  const [events, setEvents] = useState([]);
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [eventIndex, setEventIndex] = useState(0);
-  const timerRef = useRef(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  // Применение одного события к тексту
-  const applyEvent = (text, event) => {
-    switch (event.event_type) {
-      case 'insert':
-        return text.slice(0, event.pos) + event.value + text.slice(event.pos);
-      case 'delete':
-        return text.slice(0, event.pos) + text.slice(event.pos + event.count);
-      case 'replace':
-        return text.slice(0, event.pos) + event.value + text.slice(event.pos + event.count);
-      default:
-        return text; // focus/blur не меняют текст
-    }
-  };
-
-  // Логика воспроизведения
   useEffect(() => {
-    if (isPlaying && eventIndex < MOCK_EVENTS.length) {
-      const currentEvent = MOCK_EVENTS[eventIndex];
-      const nextEvent = MOCK_EVENTS[eventIndex + 1];
-      
-      // Применяем текущее событие
-      setCurrentText(prev => applyEvent(prev, currentEvent));
+    let active = true;
+    setLoading(true);
+    setPlaying(false);
+    setIndex(0);
+    setError('');
 
-      // Вычисляем задержку до следующего события (с учетом скорости)
-      const delay = nextEvent ? (nextEvent.t_ms - currentEvent.t_ms) / speed : 1000;
+    api.get(`/telemetry/questions/${questionId}/clients/${clientId}/events`)
+      .then(({ data }) => {
+        if (active) setEvents([...data].sort((a, b) => a.t_ms - b.t_ms || a.id - b.id));
+      })
+      .catch(err => {
+        if (active) setError(err.response?.data?.detail || 'Не удалось загрузить историю ввода.');
+      })
+      .finally(() => { if (active) setLoading(false); });
 
-      timerRef.current = setTimeout(() => {
-        if (eventIndex + 1 < MOCK_EVENTS.length) {
-          setEventIndex(prev => prev + 1);
-        } else {
-          setIsPlaying(false);
-          setEventIndex(MOCK_EVENTS.length); // Дошли до конца
-        }
-      }, delay);
+    return () => { active = false; };
+  }, [questionId, clientId]);
+
+  useEffect(() => {
+    if (!playing || index >= events.length) {
+      if (index >= events.length) setPlaying(false);
+      return;
     }
 
-    return () => clearTimeout(timerRef.current);
-  }, [isPlaying, eventIndex, speed]);
+    const previousTime = index ? events[index - 1].t_ms : 0;
+    const delay = Math.max(80, (events[index].t_ms - previousTime) / speed);
+    const timer = setTimeout(() => setIndex(i => i + 1), delay);
+    return () => clearTimeout(timer);
+  }, [playing, index, events, speed]);
 
-  // Сброс плеера
-  const handleReset = () => {
-    setIsPlaying(false);
-    setEventIndex(0);
-    setCurrentText('');
-  };
+  const text = events.slice(0, index).reduce(applyEvent, '');
+  const currentEvent = events[index - 1];
 
-  // Пропуск до конца
-  const handleSkipToEnd = () => {
-    setIsPlaying(false);
-    setEventIndex(MOCK_EVENTS.length);
-    // Применяем все события разом
-    let finalText = '';
-    MOCK_EVENTS.forEach(e => { finalText = applyEvent(finalText, e); });
-    setCurrentText(finalText);
-  };
+  if (loading) return <div className={styles.player}>Загружаем историю ввода...</div>;
+  if (error) return <div className={styles.playerError}>{error}</div>;
+
+  if (!events.length) return (
+    <div className={styles.player}>
+      <h3>История ввода</h3>
+      <p>Для этого вопроса история действий не сохранилась.</p>
+    </div>
+  );
 
   return (
-    <div className={styles.playerContainer}>
+    <div className={styles.player}>
       <div className={styles.header}>
-        <h4 className={styles.title}>История ввода (Проигрыватель)</h4>
-        <div className={styles.speedControls}>
-          {[1, 2, 4].map(s => (
-            <button 
-              key={s} 
-              className={`${styles.speedBtn} ${speed === s ? styles.activeSpeed : ''}`}
-              onClick={() => setSpeed(s)}
-            >
-              {s}x
-            </button>
+        <h3>История ввода</h3>
+        <div className={styles.speeds}>
+          {[1, 2, 4].map(value => (
+            <button key={value} className={speed === value ? styles.activeSpeed : ''}
+              onClick={() => setSpeed(value)}>{value}x</button>
           ))}
         </div>
       </div>
 
-      {/* Поле, где "печатается" текст */}
       <div className={styles.textDisplay}>
-        {currentText || <span className={styles.placeholder}>Клиент еще ничего не ввел...</span>}
-        <span className={styles.cursor}></span>
+        {text || <span className={styles.placeholder}>Клиент ещё ничего не ввёл...</span>}
+        {playing && <span className={styles.cursor} />}
       </div>
 
-      {/* Таймлайн и управление */}
+      <div className={styles.eventInfo}>
+        {currentEvent
+          ? `${currentEvent.event_type} · ${(currentEvent.t_ms / 1000).toFixed(1)} сек.`
+          : 'Начало прохождения'}
+      </div>
+
+      <input className={styles.timeline} type="range" min="0" max={events.length}
+        value={index} onChange={e => { setPlaying(false); setIndex(Number(e.target.value)); }} />
+
       <div className={styles.controls}>
-        <Button variant="secondary" onClick={handleReset} style={{ padding: '8px 16px' }}>
-          Сброс
-        </Button>
-        
-        <Button 
-          variant="primary" 
-          onClick={() => setIsPlaying(!isPlaying)}
-          style={{ padding: '8px 24px', width: '120px' }}
-        >
-          {isPlaying ? 'Пауза' : 'Play'}
-        </Button>
-
-        <Button variant="secondary" onClick={handleSkipToEnd} style={{ padding: '8px 16px' }}>
-          В конец
-        </Button>
+        <Button variant="secondary" onClick={() => { setPlaying(false); setIndex(0); }}>В начало</Button>
+        <Button onClick={() => {
+          if (index >= events.length) setIndex(0);
+          setPlaying(!playing);
+        }}>{playing ? 'Пауза' : 'Воспроизвести'}</Button>
+        <Button variant="secondary" onClick={() => {
+          setPlaying(false); setIndex(events.length);
+        }}>В конец</Button>
       </div>
 
-      {/* Прогресс-бар (визуальный) */}
-      <div className={styles.progressBarBg}>
-        <div 
-          className={styles.progressBarFill} 
-          style={{ width: `${(eventIndex / MOCK_EVENTS.length) * 100}%` }}
-        ></div>
-      </div>
+      <div className={styles.eventCount}>{index} / {events.length} событий</div>
     </div>
   );
 };
+
